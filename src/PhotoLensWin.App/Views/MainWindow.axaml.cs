@@ -109,12 +109,20 @@ public partial class MainWindow : Window
 
     // MARK: 启动
 
+#if DEBUG
+    // 仅 Debug 自检使用：显式指定设置文件，避免依赖 APPDATA（.NET 不读进程内临时改写的 APPDATA）
+    private static string? SnapshotSettingsPath =>
+        Environment.GetEnvironmentVariable("PHOTOLENS_SETTINGS_PATH");
+#else
+    private static string? SnapshotSettingsPath => null;
+#endif
+
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
         try
         {
-            _settings = SettingsStore.Load();
+            _settings = SettingsStore.Load(SnapshotSettingsPath);
             _sort = PhotoSortExtensions.FromName(_settings.SortRule) ?? PhotoSort.NameAscending;
             _showStrip = _settings.ShowFilmstrip;
             ApplyListVisibility();
@@ -199,9 +207,10 @@ public partial class MainWindow : Window
 
         // 等首图真正解码完成：信息面板高度依赖元数据，若在"未选择图片"状态下断言，
         // 「箭头让位」这条分支永远不会被触发，自检会在没覆盖关键场景时误报 PASS。
+        // 测试夹具一定有图片；等不到就由 CheckLayoutBounds 写 FAIL，不允许空窗假绿。
         for (int i = 0; i < 50 && _current is null; i++) await Task.Delay(100);
 
-        await Dispatcher.UIThread.InvokeAsync(() => CheckLayoutBounds(snapshotPath));
+        await Dispatcher.UIThread.InvokeAsync(() => CheckLayoutBounds(snapshotPath, requireImage: true));
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -228,10 +237,12 @@ public partial class MainWindow : Window
     /// 容忍 0.5px 取整误差；滚动内容、Canvas 定位、Popup 属于合法越界，跳过。
     /// 结果写入快照同目录 layout-check.txt，有越界时同时记错误日志。
     /// </summary>
-    private void CheckLayoutBounds(string snapshotPath)
+    private void CheckLayoutBounds(string snapshotPath, bool requireImage = false)
     {
         const double tolerance = 1.0; // 允许亚像素取整（1* 分栏会出现 0.6px 级别偏差）
         var violations = new List<string>();
+        if (requireImage && _current is null)
+            violations.Add("首图在 5s 内未就绪（目录不存在/解码失败/启动被单实例转发），本次布局断言无效");
 
         static bool IsExempt(Visual v) =>
             v is Canvas ||
@@ -410,7 +421,7 @@ public partial class MainWindow : Window
     private void SetTheme(string theme)
     {
         _settings.Theme = theme;
-        SettingsStore.Save(_settings);
+        SettingsStore.Save(_settings, SnapshotSettingsPath);
         ApplyTheme(theme);
         SyncMenuChecks();
         ShowToast(theme switch
@@ -425,7 +436,7 @@ public partial class MainWindow : Window
     private void SetWheelMode(string mode)
     {
         _settings.WheelMode = mode;
-        SettingsStore.Save(_settings);
+        SettingsStore.Save(_settings, SnapshotSettingsPath);
         MainViewer.WheelZooms = mode != "Navigate";
         SyncMenuChecks();
         ResetHint();
@@ -635,34 +646,44 @@ public partial class MainWindow : Window
 
     private async Task OpenFolderAsync()
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        try
         {
-            AllowMultiple = false,
-            Title = "选择文件夹",
-        });
-        if (folders.Count > 0)
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                AllowMultiple = false,
+                Title = "选择文件夹",
+            });
+            if (folders.Count > 0) LoadFolder(folders[0].Path.LocalPath);
+        }
+        catch (Exception ex)
         {
-            LoadFolder(folders[0].Path.LocalPath);
+            LogError("OpenFolderAsync failed: " + ex.Message);
+            ShowToast("无法打开文件夹选择器");
         }
     }
 
     private async Task OpenFilesAsync()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            AllowMultiple = true,
-            Title = "选择图片",
-            FileTypeFilter = new[]
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                new FilePickerFileType("图片文件")
+                AllowMultiple = true,
+                Title = "选择图片",
+                FileTypeFilter = new[]
                 {
-                    Patterns = ImageCatalog.ImageExtensions.Select(e => "*." + e).ToArray(),
+                    new FilePickerFileType("图片文件")
+                    {
+                        Patterns = ImageCatalog.ImageExtensions.Select(e => "*." + e).ToArray(),
+                    },
                 },
-            },
-        });
-        if (files.Count > 0)
+            });
+            if (files.Count > 0) LoadFromPaths(files.Select(f => f.Path.LocalPath).ToArray());
+        }
+        catch (Exception ex)
         {
-            LoadFromPaths(files.Select(f => f.Path.LocalPath).ToArray());
+            LogError("OpenFilesAsync failed: " + ex.Message);
+            ShowToast("无法打开图片选择器");
         }
     }
 
@@ -891,6 +912,20 @@ public partial class MainWindow : Window
     {
         _current = null;
         _currentIndex = -1;
+        // 清空对比状态：否则删完最后一张后，旧 EXIF 与对比图还留在面板上
+        _comparePath = null;
+        ComparePicker.SelectedItem = null;
+        CompareViewer.ShowMessage("");
+        if (_compareOn)
+        {
+            _compareOn = false;
+            CompareArea.IsVisible = false;
+            CompareDivider.IsVisible = false;
+            ComparePicker.IsVisible = false;
+            MainSplit.ColumnDefinitions = new ColumnDefinitions("1*,0,0");
+            BtnCompare.Classes.Remove("toggleOn");
+        }
+        if (_infoOn) RefreshInfo();
         NameLabel.Text = "PhotoLens";
         IndexLabel.Text = "";
         ZoomLabel.Text = "";
@@ -1081,9 +1116,12 @@ public partial class MainWindow : Window
 
     private async Task HandleMainDropAsync(string[] paths)
     {
+        // 收集阶段就占据新的展示代次：两次拖入并发时，旧的大目录即使后完成也不能覆盖新拖入
+        int version = ++_presentVersion;
         try
         {
             var files = await Task.Run(() => ImageCatalog.CollectFromPaths(paths));
+            if (version != _presentVersion) return;
             if (files.Count == 0) { ShowToast("没有找到可显示的图片"); return; }
 
             string targetPath = files[0].FullPath;
@@ -1103,7 +1141,12 @@ public partial class MainWindow : Window
         try
         {
             var loaded = await ImageStore.LoadAsync(path);
-            if (version != _presentVersion) return; // 期间用户又切了图：不要用迟到结果覆盖
+            if (version != _presentVersion)
+            {
+                // 迟到结果不能直接丢弃：它没有进入缓存，也不会再有人释放
+                if (loaded is not null) _imageStore.Put(loaded);
+                return;
+            }
             if (loaded is null)
             {
                 ShowToast("无法解码 " + Path.GetFileName(path));
@@ -1165,10 +1208,27 @@ public partial class MainWindow : Window
         UpdateNextArrowMargin();
     }
 
-    /// <summary>信息面板高度随内容自适应，窗口较矮时会压住右箭头；此时把箭头左移让开面板。</summary>
+    /// <summary>信息面板可能压住右箭头。窄画布下不再把箭头横向挤到左箭头旁边，
+    /// 而是把两枚箭头一起移到画布底部两角；宽画布仍保持垂直居中、右箭头左移避让。</summary>
     private void UpdateNextArrowMargin()
     {
         double arrowHeight = BtnNext.Bounds.Height > 0 ? BtnNext.Bounds.Height : 44;
+        double viewerWidth = MainViewer.Bounds.Width;
+        bool narrow = viewerWidth > 0 && viewerWidth < 420;
+
+        if (narrow)
+        {
+            BtnPrev.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom;
+            BtnNext.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom;
+            BtnPrev.Margin = new Thickness(14, 0, 0, 16);
+            BtnNext.Margin = new Thickness(0, 0, 14, 16);
+            return;
+        }
+
+        BtnPrev.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        BtnNext.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        BtnPrev.Margin = new Thickness(14, 0, 0, 0);
+
         double arrowTop = (MainViewer.Bounds.Height - arrowHeight) / 2;
         // 面板与箭头都用整窗行的坐标比较：对比模式下画布变窄，面板可能已经不在箭头正上方
         bool covered = false;
@@ -1180,12 +1240,12 @@ public partial class MainWindow : Window
             bool horizontal = InfoPanel.Bounds.X < arrowRight;
             covered = vertical && horizontal;
         }
-        // 右箭头不能越过左箭头（左箭头占 14~58px）：画布太窄时宁可不左移，
-        // 否则 760px + 对比 + 信息面板下两枚 44px 圆钮会叠在一起。
-        double maxRight = Math.Max(14, Math.Min(MainViewer.Bounds.Width - 44 - 8, MainViewer.Bounds.Width - 110));
+        // 至少给左箭头（14~58）留出空间：右箭头左缘不得小于 66。
+        // 420~428px 这种"刚超过窄窗阈值"的画布也不能只按自身宽度减 52。
+        double maxRight = Math.Max(14, Math.Min(viewerWidth - 44 - 8, viewerWidth - 110));
         double right = covered ? Math.Min(InfoPanel.Bounds.Width + 18 + 10, maxRight) : 14;
         // LayoutUpdated 会高频触发，值没变就不要改，避免反复重新布局
-        if (Math.Abs(BtnNext.Margin.Right - right) < 0.5) return;
+        if (Math.Abs(BtnNext.Margin.Right - right) < 0.5 && BtnNext.Margin.Bottom < 0.5) return;
         BtnNext.Margin = new Thickness(0, 0, right, 0);
     }
 
@@ -1550,37 +1610,74 @@ public partial class MainWindow : Window
         bool needsFlatten = image.Orientation is >= 2 and <= 8 || viewer.RotationTurns != 0;
         string suffix = needsFlatten ? "-校正" : "";
 
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        // 先编码到内存，再弹保存对话框：await 期间用户可能切图/开幻灯片，
+        // 旧 FullImage 失去保护后可能被缓存淘汰并 Dispose，不能等对话框回来再读 Source。
+        MemoryStream? encodedStream = null;
+        try
         {
-            Title = "另存为 " + (jpeg ? "JPEG" : "PNG"),
-            // 加后缀：避免用户顺手覆盖原图，把降级产物（无 EXIF）留在原位
-            SuggestedFileName = Path.GetFileNameWithoutExtension(image.Path) + suffix + (jpeg ? ".jpg" : ".png"),
-            FileTypeChoices = new[]
+            using var flattened = Flatten(image, matrix, targetWidth, targetHeight);
+            using var skImage = SkiaSharp.SKImage.FromBitmap(flattened);
+            using var encoded = skImage.Encode(
+                jpeg ? SkiaSharp.SKEncodedImageFormat.Jpeg : SkiaSharp.SKEncodedImageFormat.Png,
+                92);
+            if (encoded is null) throw new InvalidOperationException("图像编码失败");
+            encodedStream = new MemoryStream();
+            encoded.SaveTo(encodedStream);
+            encodedStream.Position = 0;
+        }
+        catch (Exception ex)
+        {
+            encodedStream?.Dispose();
+            LogError("SaveCurrentAsAsync encode failed: " + ex.Message);
+            ShowToast("保存失败：图像编码出错");
+            return;
+        }
+
+        IStorageFile? file;
+        try
+        {
+            file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                new FilePickerFileType(jpeg ? "JPEG 图像" : "PNG 图像")
+                Title = "另存为 " + (jpeg ? "JPEG" : "PNG"),
+                // 加后缀：避免用户顺手覆盖原图，把降级产物（无 EXIF）留在原位
+                SuggestedFileName = Path.GetFileNameWithoutExtension(image.Path) + suffix + (jpeg ? ".jpg" : ".png"),
+                FileTypeChoices = new[]
                 {
-                    Patterns = new[] { jpeg ? "*.jpg" : "*.png" },
+                    new FilePickerFileType(jpeg ? "JPEG 图像" : "PNG 图像")
+                    {
+                        Patterns = new[] { jpeg ? "*.jpg" : "*.png" },
+                    },
                 },
-            },
-        });
-        if (file is null) return;
+            });
+        }
+        catch (Exception ex)
+        {
+            encodedStream.Dispose();
+            LogError("SaveCurrentAsAsync picker failed: " + ex.Message);
+            ShowToast("无法打开保存对话框");
+            return;
+        }
+        if (file is null)
+        {
+            encodedStream.Dispose();
+            return;
+        }
         try
         {
             await using var stream = await file.OpenWriteAsync();
             // OpenWriteAsync 不保证截断：保存到更大的同名文件时旧尾部会残留、产物损坏
             stream.SetLength(0);
-            using var flattened = Flatten(image, matrix, targetWidth, targetHeight);
-            using var skImage = SkiaSharp.SKImage.FromBitmap(flattened);
-            var encoded = skImage.Encode(
-                jpeg ? SkiaSharp.SKEncodedImageFormat.Jpeg : SkiaSharp.SKEncodedImageFormat.Png,
-                92);
-            using (encoded) { encoded.SaveTo(stream); }
+            await encodedStream.CopyToAsync(stream);
             ShowToast("已保存 " + file.Name);
         }
         catch (Exception ex)
         {
             LogError("SaveCurrentAsAsync failed: " + ex.Message);
             ShowToast("保存失败：" + file.Name);
+        }
+        finally
+        {
+            encodedStream.Dispose();
         }
     }
 
@@ -1618,6 +1715,16 @@ public partial class MainWindow : Window
         if (_current is null || string.IsNullOrEmpty(_current.Path)) return;
 
         var path = _current.Path;
+        // 按路径定位列表行：当前画面可能是拖入的预览图，_currentIndex 并不指向它
+        int listIndex = _images.FindIndex(i => PathEquals(i.FullPath, path));
+        // 切图时 _currentIndex 先变、_current 要等解码完成才换；二者不一致说明新图尚未就绪。
+        // 此时删除会作用于上一张旧图，必须挡住。列表外的拖入预览（listIndex<0）不受影响。
+        if (listIndex >= 0 && _currentIndex >= 0 && _currentIndex < _images.Count
+            && !PathEquals(_images[_currentIndex].FullPath, path))
+        {
+            ShowToast("图片仍在加载，请加载完成后再删除");
+            return;
+        }
         // 目标必须仍是普通文件且不是重解析点：期间被替换为目录时，SHFileOperation 会整棵删除
         if (!NativeMethods.IsPlainFile(path))
         {
@@ -1625,8 +1732,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 按路径定位列表行：当前画面可能是拖入的预览图，_currentIndex 并不指向它
-        int listIndex = _images.FindIndex(i => PathEquals(i.FullPath, path));
+        // 按路径定位列表行（上面已计算）；版本用于判断确认框期间列表是否被整体重建
         int versionAtStart = _loadVersion;
         bool canRecycle = NativeMethods.CanRecycle(path);
 
@@ -1870,7 +1976,7 @@ public partial class MainWindow : Window
         try
         {
             SaveWindowBounds();
-            SettingsStore.Save(_settings);
+            SettingsStore.Save(_settings, SnapshotSettingsPath);
         }
         catch
         {

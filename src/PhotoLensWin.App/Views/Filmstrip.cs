@@ -61,6 +61,7 @@ public class Filmstrip : Border
         PointerPressed += OnPress;
         PointerMoved += OnMove;
         PointerReleased += OnRelease;
+        KeyDown += OnKeyDown;
     }
 
     // MARK: 对外 API
@@ -143,6 +144,48 @@ public class Filmstrip : Border
         return source as FilmItem;
     }
 
+    private void OnKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_items.Count == 0) return;
+        int current = Selected is null
+            ? -1
+            : _items.FindIndex(i => string.Equals(i.Entry.FullPath, Selected.FullPath, StringComparison.OrdinalIgnoreCase));
+
+        switch (e.Key)
+        {
+            case Key.Down:
+            case Key.Right:
+                SelectByKeyboard(Math.Min(_items.Count - 1, current + 1));
+                e.Handled = true;
+                break;
+            case Key.Up:
+            case Key.Left:
+                SelectByKeyboard(Math.Max(0, current <= 0 ? 0 : current - 1));
+                e.Handled = true;
+                break;
+            case Key.Home:
+                SelectByKeyboard(0);
+                e.Handled = true;
+                break;
+            case Key.End:
+                SelectByKeyboard(_items.Count - 1);
+                e.Handled = true;
+                break;
+            case Key.Enter:
+            case Key.Space:
+                if (current >= 0) SelectionChanged?.Invoke(_items[current].Entry);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void SelectByKeyboard(int index)
+    {
+        if (index < 0 || index >= _items.Count) return;
+        Focus();
+        Select(_items[index], scrollIntoView: true, notify: true);
+    }
+
     // MARK: 拖拽/点击
 
     private void OnPress(object? sender, PointerPressedEventArgs e)
@@ -156,6 +199,7 @@ public class Filmstrip : Border
         _dragging = false;
         _pressItem = item;
         _pressPoint = e.GetPosition(this);
+        item.Focus();
         e.Pointer.Capture(this);
         e.Handled = true;
     }
@@ -236,7 +280,9 @@ public class Filmstrip : Border
             // 配色交给 Border.filmItem / Border.filmItem.selected 样式，亮暗主题都能跟随
             Classes.Add("filmItem");
             SetSelected(false);
+            Focusable = true;
             Avalonia.Automation.AutomationProperties.SetName(this, entry.Name);
+            Avalonia.Automation.AutomationProperties.SetHelpText(this, "照片缩略图，可用上下方向键选择，回车打开");
             Child = new Panel { Children = { _thumb, _placeholder } };
         }
 
@@ -249,6 +295,8 @@ public class Filmstrip : Border
         {
             if (selected) Classes.Add("selected");
             else Classes.Remove("selected");
+            // Avalonia 11 的 AutomationProperties 没有 IsSelected；用 ItemStatus 把选中状态读给读屏
+            Avalonia.Automation.AutomationProperties.SetItemStatus(this, selected ? "已选中" : "未选中");
         }
 
         public void Detach()

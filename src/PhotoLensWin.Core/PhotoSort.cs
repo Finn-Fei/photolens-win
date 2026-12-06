@@ -40,7 +40,7 @@ public static class PhotoSortExtensions
     };
 
     public static PhotoSort? FromName(string? name) =>
-        Enum.TryParse<PhotoSort>(name, out var sort) ? sort : null;
+        Enum.TryParse<PhotoSort>(name, out var sort) && Enum.IsDefined(sort) ? sort : null;
 
     public static List<ImageEntry> Apply(this PhotoSort sort, IEnumerable<ImageEntry> entries)
     {

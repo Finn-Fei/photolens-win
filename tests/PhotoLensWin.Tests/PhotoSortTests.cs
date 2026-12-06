@@ -91,9 +91,20 @@ public class PhotoSortTests
         {
             Entry("c.jpg"), Entry("a10.jpg"), Entry("a2.jpg"), Entry("b.jpg"),
         };
+        var reversed = entries.Reverse().ToArray();
         var first = PhotoSort.NameAscending.Apply(entries);
-        var second = PhotoSort.NameAscending.Apply(entries);
+        var second = PhotoSort.NameAscending.Apply(reversed);
+        Assert.Equal(new[] { "a2.jpg", "a10.jpg", "b.jpg", "c.jpg" }, MapNames(first));
         Assert.Equal(MapNames(first), MapNames(second));
+    }
+
+    [Theory]
+    [InlineData("99")]
+    [InlineData("NotASort")]
+    [InlineData("")]
+    public void FromName_InvalidValue_ReturnsNull(string? raw)
+    {
+        Assert.Null(PhotoSortExtensions.FromName(raw));
     }
 
     private static DateTime Utc(int y, int m, int d) => new(y, m, d, 0, 0, 0, DateTimeKind.Utc);

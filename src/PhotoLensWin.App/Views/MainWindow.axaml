@@ -39,27 +39,30 @@
       <Setter Property="CornerRadius" Value="22" />
       <Setter Property="FontSize" Value="26" />
       <Setter Property="FontWeight" Value="Bold" />
-      <Setter Property="Foreground" Value="{DynamicResource OnScrim}" />
-      <Setter Property="Background" Value="{DynamicResource Scrim}" />
+      <Setter Property="Foreground" Value="{DynamicResource ArrowForeground}" />
+      <Setter Property="Background" Value="{DynamicResource ArrowBackground}" />
       <Setter Property="Opacity" Value="1" />
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Padding" Value="0" />
     </Style>
-    <Style Selector="Button.glassArrow:pointerover">
-      <Setter Property="Background" Value="{DynamicResource OverlayHover}" />
+    <Style Selector="Button.glassArrow:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ArrowHover}" />
     </Style>
-    <Style Selector="Button.glassArrow:pressed">
-      <Setter Property="Background" Value="{DynamicResource OverlayPressed}" />
+    <Style Selector="Button.glassArrow:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ArrowPressed}" />
     </Style>
     <!-- 模板里的 ContentPresenter 会盖住 Button.Background，这里必须放开，否则上面的蓝色悬停是死规则 -->
     <Style Selector="Button.glassArrow /template/ ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Background" Value="{DynamicResource ArrowBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource ArrowBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="22" />
     </Style>
     <Style Selector="TextBlock.emptyHint">
       <Setter Property="Foreground" Value="{DynamicResource HintForeground}" />
       <Setter Property="FontSize" Value="15" />
       <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="Opacity" Value="0.85" />
+      <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Border.dropHighlight">
       <Setter Property="BorderBrush" Value="{DynamicResource DropHighlightBorder}" />

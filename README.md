@@ -29,7 +29,7 @@
 
 ## 下载与运行（Windows）
 
-1. 打开 [发行版页面](https://gitee.com/Finn-Wangfei/photolens-win/releases)，下载 `PhotoLensWin-1.2.8-win-x64.zip`
+1. 打开 [发行版页面](https://gitee.com/Finn-Wangfei/photolens-win/releases)，下载 `PhotoLensWin-1.2.9-win-x64.zip`
 2. 解压到任意目录，双击 `PhotoLensWin.App.exe`
 3. 首次运行若出现「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」（程序未做代码签名）
 
@@ -46,7 +46,7 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
-# 产物：dist\PhotoLensWin-1.2.8-win-x64.zip
+# 产物：dist\PhotoLensWin-1.2.9-win-x64.zip
 ```
 
 ### 手动构建 / 测试 / 运行
@@ -82,6 +82,7 @@ PHOTOLENS_SNAPSHOT_INFO=1    # 截图前展开信息面板
 PHOTOLENS_SNAPSHOT_COMPARE=1 # 截图前进入对比模式
 PHOTOLENS_SNAPSHOT_BROWSE=1  # 截图前逐张切换，覆盖缓存淘汰路径
 PHOTOLENS_SNAPSHOT_SELECT=1  # 截图前选中第 N 张（箭头只在中间位置同时可见）
+PHOTOLENS_SETTINGS_PATH=/tmp/pl-settings.json # 显式设置文件，隔离真实 %APPDATA%（仅 Debug）
 ```
 
 快照模式同时执行**布局不变量自检**，结果写入快照同目录的 `layout-check.txt`：

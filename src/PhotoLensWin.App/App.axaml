@@ -25,6 +25,11 @@
           <SolidColorBrush x:Key="DropHighlightBorder" Color="#4E84D4" />
           <SolidColorBrush x:Key="DropHighlightFill" Color="#1F4E84D4" />
           <SolidColorBrush x:Key="OnScrim" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ArrowForeground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ArrowBackground" Color="#66000000" />
+          <SolidColorBrush x:Key="ArrowBorder" Color="#33FFFFFF" />
+          <SolidColorBrush x:Key="ArrowHover" Color="#AA2E5C99" />
+          <SolidColorBrush x:Key="ArrowPressed" Color="#CC2E5C99" />
           <SolidColorBrush x:Key="MenuBackground" Color="#1F2124" />
           <SolidColorBrush x:Key="MenuForeground" Color="#E5E7EB" />
           <SolidColorBrush x:Key="MenuHover" Color="#2A2D31" />
@@ -54,6 +59,12 @@
           <SolidColorBrush x:Key="DropHighlightBorder" Color="#3B7DD8" />
           <SolidColorBrush x:Key="DropHighlightFill" Color="#1F3B7DD8" />
           <SolidColorBrush x:Key="OnScrim" Color="#FFFFFF" />
+          <!-- 浅色主题必须用深箭头 + 浅底：原白箭头在 #F4F5F7 上几乎不可见 -->
+          <SolidColorBrush x:Key="ArrowForeground" Color="#1F2328" />
+          <SolidColorBrush x:Key="ArrowBackground" Color="#F2FFFFFF" />
+          <SolidColorBrush x:Key="ArrowBorder" Color="#D6DAE0" />
+          <SolidColorBrush x:Key="ArrowHover" Color="#E8F0FA" />
+          <SolidColorBrush x:Key="ArrowPressed" Color="#D5E4F5" />
           <SolidColorBrush x:Key="MenuBackground" Color="#FFFFFF" />
           <SolidColorBrush x:Key="MenuForeground" Color="#1F2328" />
           <SolidColorBrush x:Key="MenuHover" Color="#E9ECEF" />
@@ -61,7 +72,7 @@
           <SolidColorBrush x:Key="DividerBackground" Color="#D6DAE0" />
           <SolidColorBrush x:Key="StatusBackground" Color="#E8EAED" />
           <SolidColorBrush x:Key="BarForeground" Color="#4B5563" />
-          <SolidColorBrush x:Key="HintForeground" Color="#6B7280" />
+          <SolidColorBrush x:Key="HintForeground" Color="#5B6470" />
           <SolidColorBrush x:Key="CardBackground" Color="#FFFFFF" />
           <SolidColorBrush x:Key="CardBorder" Color="#D6DAE0" />
           <SolidColorBrush x:Key="CardSelectedBackground" Color="#2266A8E8" />

@@ -38,15 +38,14 @@ if (-not (Get-ChildItem $fixture -Filter *.jpg -ErrorAction SilentlyContinue)) {
     }
 }
 
-# 隔离配置目录：子进程继承 APPDATA，测试值不会写进真实 %APPDATA%\PhotoLensWin，
-# 也不会因为本机没有 settings.json 而留下残留。
+# 配置隔离：通过 PHOTOLENS_SETTINGS_PATH 显式传入。
+# 不能只改 APPDATA——实测 .NET Environment.GetFolderPath 在进程启动后不读临时 APPDATA。
 $testAppData = Join-Path $env:TEMP "photolens-verify-appdata"
 if (Test-Path $testAppData) { Remove-Item $testAppData -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $testAppData | Out-Null
 $settingsDir = Join-Path $testAppData "PhotoLensWin"
 New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
 $settings = Join-Path $settingsDir "settings.json"
-$savedAppData = $env:APPDATA
 
 $cases = @()
 foreach ($w in 760, 1100) {
@@ -60,11 +59,11 @@ foreach ($w in 760, 1100) {
 
 $failures = @()
 try {
-    $env:APPDATA = $testAppData
     foreach ($c in $cases) {
         $dir = Join-Path $env:TEMP ("photolens-verify-" + $c.W + "-" + $c.Theme + "-" + $c.Mode)
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         Remove-Item (Join-Path $dir "layout-check.txt") -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $dir "shot.png") -ErrorAction SilentlyContinue
 
         $obj = [ordered]@{
             SortRule = 'NameAscending'; ShowFilmstrip = $true; LastFolder = $null
@@ -76,16 +75,40 @@ try {
         $env:PHOTOLENS_SNAPSHOT = Join-Path $dir "shot.png"
         $env:PHOTOLENS_SNAPSHOT_FOLDER = $fixture
         $env:PHOTOLENS_SNAPSHOT_SELECT = "1"
+        $env:PHOTOLENS_SETTINGS_PATH = $settings
         if ($c.Mode -eq "info" -or $c.Mode -eq "compareinfo") { $env:PHOTOLENS_SNAPSHOT_INFO = "1" }
         if ($c.Mode -eq "compare" -or $c.Mode -eq "compareinfo") { $env:PHOTOLENS_SNAPSHOT_COMPARE = "1" }
 
-        Start-Process $exe -Wait
+        $label = "{0}x{1} {2} {3}" -f $c.W, $c.H, $c.Theme, $c.Mode
+        $proc = Start-Process $exe -PassThru
+        if (-not $proc.WaitForExit(45000)) {
+            try { $proc.Kill() } catch { }
+            $failures += ($label + " -> 超时 45s 未退出")
+            Write-Host ("[FAIL] " + $label + " -> 超时 45s 未退出")
+            Remove-Item Env:PHOTOLENS_SNAPSHOT, Env:PHOTOLENS_SNAPSHOT_FOLDER, Env:PHOTOLENS_SNAPSHOT_SELECT, `
+                Env:PHOTOLENS_SETTINGS_PATH, Env:PHOTOLENS_SNAPSHOT_INFO, Env:PHOTOLENS_SNAPSHOT_COMPARE -ErrorAction SilentlyContinue
+            continue
+        }
+        $exitCode = $proc.ExitCode
+        $shot = Join-Path $dir "shot.png"
 
         Remove-Item Env:PHOTOLENS_SNAPSHOT, Env:PHOTOLENS_SNAPSHOT_FOLDER, Env:PHOTOLENS_SNAPSHOT_SELECT, `
-            Env:PHOTOLENS_SNAPSHOT_INFO, Env:PHOTOLENS_SNAPSHOT_COMPARE -ErrorAction SilentlyContinue
+            Env:PHOTOLENS_SETTINGS_PATH, Env:PHOTOLENS_SNAPSHOT_INFO, Env:PHOTOLENS_SNAPSHOT_COMPARE -ErrorAction SilentlyContinue
 
         $label = "{0}x{1} {2} {3}" -f $c.W, $c.H, $c.Theme, $c.Mode
         $resultFile = Join-Path $dir "layout-check.txt"
+        if ($exitCode -ne 0) {
+            $msg = "进程退出码 $exitCode"
+            Write-Host ("[FAIL] " + $label + " -> " + $msg)
+            $failures += ($label + " -> " + $msg)
+            continue
+        }
+        if (-not (Test-Path $shot) -or (Get-Item $shot).Length -le 0) {
+            $msg = "未生成有效截图 shot.png"
+            Write-Host ("[FAIL] " + $label + " -> " + $msg)
+            $failures += ($label + " -> " + $msg)
+            continue
+        }
         if (-not (Test-Path $resultFile)) {
             $msg = "未产出 layout-check.txt（应用未启动成快照模式：可能仍有实例在运行或启动失败）"
             Write-Host ("[FAIL] " + $label + " -> " + $msg)
@@ -105,8 +128,7 @@ try {
 }
 finally {
     Remove-Item Env:PHOTOLENS_SNAPSHOT, Env:PHOTOLENS_SNAPSHOT_FOLDER, Env:PHOTOLENS_SNAPSHOT_SELECT, `
-        Env:PHOTOLENS_SNAPSHOT_INFO, Env:PHOTOLENS_SNAPSHOT_COMPARE -ErrorAction SilentlyContinue
-    $env:APPDATA = $savedAppData
+        Env:PHOTOLENS_SETTINGS_PATH, Env:PHOTOLENS_SNAPSHOT_INFO, Env:PHOTOLENS_SNAPSHOT_COMPARE -ErrorAction SilentlyContinue
 }
 
 if ($failures.Count -gt 0) {
