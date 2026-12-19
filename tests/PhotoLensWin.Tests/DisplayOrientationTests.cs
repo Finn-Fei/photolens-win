@@ -56,6 +56,38 @@ public class DisplayOrientationTests
     }
 
     [Fact]
+    public void UserRotation_OneTurn_MapsCornersClockwise()
+    {
+        // 4×2 顺时针转 90° → 2×4；(0,0) 应落在显示盒右上角 (H,0)
+        var (m, w, h) = DisplayOrientation.Compose(1, 1, W, H);
+        Assert.Equal(H, w);
+        Assert.Equal(W, h);
+        AssertMap(m, 0, 0, H, 0);
+        AssertMap(m, W, 0, H, W);
+        AssertMap(m, 0, H, 0, 0);
+        AssertMap(m, W, H, 0, W);
+    }
+
+    [Fact]
+    public void UserRotation_ComposesAfterExifOrientation_Matches180()
+    {
+        // 方向 6（顺时针 90°）后再转 1 圈，等价于方向 3（180°）的精确映射
+        var (a, aw, ah) = DisplayOrientation.Compose(6, 1, W, H);
+        var (b, bw, bh) = DisplayOrientation.Compose(3, 0, W, H);
+        Assert.Equal(bw, aw);
+        Assert.Equal(bh, ah);
+        foreach (var (x, y) in new[] { (0.0, 0.0), (W, 0.0), (0.0, H), (W, H) })
+        {
+            double ax = a.A * x + a.C * y + a.E;
+            double ay = a.B * x + a.D * y + a.F;
+            double bx = b.A * x + b.C * y + b.E;
+            double by = b.B * x + b.D * y + b.F;
+            Assert.Equal(bx, ax, precision: 9);
+            Assert.Equal(by, ay, precision: 9);
+        }
+    }
+
+    [Fact]
     public void ComposedMatrix_AlwaysMapsCornersInsideDisplayBox()
     {
         foreach (int orientation in new[] { 1, 2, 3, 4, 5, 6, 7, 8 })

@@ -16,7 +16,9 @@ namespace PhotoLensWin.App;
 internal static class Program
 {
     private const string InstanceMutexName = @"Local\PhotoLensWin.App.SingleInstance";
-    private const string OpenRequestPipeName = "PhotoLensWin.OpenRequest";
+    // 管道名带上用户名：不同用户的第二实例不会把路径投递到别人的实例
+    private static readonly string OpenRequestPipeName =
+        "PhotoLensWin.OpenRequest." + Environment.UserName;
 
     [STAThread]
     public static void Main(string[] args)
@@ -87,7 +89,8 @@ internal static class Program
         try
         {
             int self = Environment.ProcessId;
-            var other = Process.GetProcessesByName("PhotoLensWin.App").FirstOrDefault(p => p.Id != self);
+            // 取当前进程名：exe 被重命名后也能找到首实例
+            var other = Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName).FirstOrDefault(p => p.Id != self);
             if (other is null) return;
 
             var handle = other.MainWindowHandle;
@@ -100,7 +103,8 @@ internal static class Program
             }
             if (handle == IntPtr.Zero) return;
 
-            ShowWindow(handle, SwRestore);
+            // 只有最小化时才 SW_RESTORE；否则会把最大化的窗口还原成普通尺寸
+            if (IsIconic(handle)) ShowWindow(handle, SwRestore);
             SetForegroundWindow(handle);
         }
         catch
@@ -162,19 +166,26 @@ internal static class Program
     }
 
     /// <summary>首实例可能还在启动，窗口出现前先等一小会儿再载入。</summary>
-    private static async void DispatchOpenRequest(string[] paths, Action<string> log)
+    private static async Task DispatchOpenRequest(string[] paths, Action<string> log)
     {
-        for (int i = 0; i < 30; i++)
+        try
         {
-            if ((Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
-                is MainWindow window)
+            for (int i = 0; i < 30; i++)
             {
-                window.OpenPathsFromExternal(paths);
-                return;
+                if ((Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
+                    is MainWindow window)
+                {
+                    window.OpenPathsFromExternal(paths);
+                    return;
+                }
+                await Task.Delay(100);
             }
-            await Task.Delay(100);
+            log("未找到主窗口，放弃外部打开请求");
         }
-        log("未找到主窗口，放弃外部打开请求");
+        catch (Exception ex)
+        {
+            log("[OpenRequest] dispatch failed: " + ex.Message);
+        }
     }
 
     /// <summary>打开请求的最大字符数（防御性上限，正常路径参数远小于此）。</summary>
@@ -212,15 +223,19 @@ internal static class Program
         const int maxLength = 4000;
         if (message.Length > maxLength) message = message[..maxLength] + "…";
         var sb = new System.Text.StringBuilder(message.Length);
+        // 全部控制字符（含换行/制表）替换为空格：防止通过外部参数伪造多行日志
         foreach (char c in message)
         {
-            sb.Append(char.IsControl(c) && c != '\n' && c != '\r' && c != '\t' ? ' ' : c);
+            sb.Append(char.IsControl(c) ? ' ' : c);
         }
         return sb.ToString();
     }
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);

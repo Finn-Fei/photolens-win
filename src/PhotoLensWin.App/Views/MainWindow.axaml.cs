@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -12,9 +13,11 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PhotoLensWin.App.Services;
 using PhotoLensWin.Core;
 using SkiaSharp;
@@ -50,15 +53,31 @@ public partial class MainWindow : Window
     private bool _rebuildingPicker;
     private bool _slideshowOn;
     private bool _deleting;
+    private bool _deleteHeld;
+    private bool _mainLoading;
+    private int _compareVersion;
     /// <summary>用户拖好的胶片栏宽度，隐藏/显示时保持。</summary>
     private double _stripWidth = 232;
     private MenuItem? _themeSystemItem, _themeDarkItem, _themeLightItem;
     private MenuItem? _wheelZoomItem, _wheelNavItem;
+    private readonly string _appTitle;
+
+    private static readonly Geometry MaximizeIcon = Geometry.Parse("M0,0 L10,0 L10,10 L0,10 Z");
+    private static readonly Geometry RestoreIcon = Geometry.Parse("M2,0 L10,0 L10,8 M0,2 L8,2 L8,10 L0,10 Z");
 
     public MainWindow()
     {
         InitializeComponent();
-        if (GenerateAppIcon() is { } icon) Icon = new WindowIcon(icon);
+        var ver = Assembly.GetExecutingAssembly().GetName().Version;
+        _appTitle = ver is not null ? $"PhotoLens v{ver.Major}.{ver.Minor}.{ver.Build}" : "PhotoLens";
+        Title = _appTitle;
+        TitleBarVersion.Text = ver is not null ? $"v{ver.Major}.{ver.Minor}.{ver.Build}" : "";
+        UpdateMaximizeButton();
+        if (GenerateAppIcon() is { } icon)
+        {
+            TitleBarIcon.Source = icon;
+            Icon = new WindowIcon(icon);
+        }
         Strip.Store = _thumbs;
         // 淘汰缩略图时跳过仍在屏幕上的图，否则会释放正被渲染的位图
         _thumbs.IsProtected = Strip.IsThumbnailInUse;
@@ -67,6 +86,51 @@ public partial class MainWindow : Window
         UpdateToolbarEnabled();
         _toastTimer.Tick += (_, _) => ResetHint();
         _slideshowTimer.Tick += (_, _) => Step(1);
+    }
+
+    // MARK: 自绘标题栏
+
+    /// <summary>拖动标题栏移动窗口；双击在最大化与还原之间切换。点在窗口按钮上时不接管。</summary>
+    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximize();
+            e.Handled = true;
+            return;
+        }
+
+        BeginMoveDrag(e);
+    }
+
+    private void ToggleMaximize() =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object? sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>最大化后切换为"还原"图标与读屏名称。</summary>
+    private void UpdateMaximizeButton()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        MaximizeGlyph.Data = maximized ? RestoreIcon : MaximizeIcon;
+        string text = maximized ? "还原" : "最大化";
+        Avalonia.Automation.AutomationProperties.SetName(BtnMaximize, text);
+        ToolTip.SetTip(BtnMaximize, text);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty && BtnMaximize is not null)
+            UpdateMaximizeButton();
     }
 
     /// <summary>设置 Grid 列宽约束：列表 120~480，主图不低于 200</summary>
@@ -129,7 +193,9 @@ public partial class MainWindow : Window
             UpdateSortButton();
             ApplyTheme(_settings.Theme);
             MainViewer.WheelZooms = _settings.WheelMode != "Navigate";
+            CompareViewer.WheelZooms = MainViewer.WheelZooms;
             SyncMenuChecks();
+            UpdateRecentMenu();
             ResetHint();
             RestoreWindowBounds();
 
@@ -368,38 +434,68 @@ public partial class MainWindow : Window
     {
         try
         {
-            _settings.WindowLeft = (int)(Position.X + 0.5);
-            _settings.WindowTop = (int)(Position.Y + 0.5);
-            _settings.WindowWidth = (int)(Bounds.Width + 0.5);
-            _settings.WindowHeight = (int)(Bounds.Height + 0.5);
+            // 最大化/全屏时保存的尺寸是工作区不是用户窗口：只记录状态，不覆盖正常窗口的恢复矩形
+            if (WindowState == WindowState.Normal)
+            {
+                _settings.WindowLeft = (int)(Position.X + 0.5);
+                _settings.WindowTop = (int)(Position.Y + 0.5);
+                _settings.WindowWidth = (int)(Bounds.Width + 0.5);
+                _settings.WindowHeight = (int)(Bounds.Height + 0.5);
+            }
+            _settings.WindowMaximized = WindowState == WindowState.Maximized;
         }
         catch { /* 位置可能未设置（首次启动），忽略 */ }
     }
 
     private void RestoreWindowBounds()
     {
-        if (_settings.WindowLeft < 0 || _settings.WindowTop < 0) return;
         try
         {
-            // 同时做上下钳制：坏值（极大/负数）会让 PixelRect 溢出
-            int width = Math.Clamp(_settings.WindowWidth, 760, 8000);
-            int height = Math.Clamp(_settings.WindowHeight, 540, 8000);
-            // 位置是物理像素、尺寸是 DIP：换算后与任一屏幕工作区求交，避免窗口整块落在屏幕外
-            double scale = RenderScaling <= 0 ? 1 : RenderScaling;
-            int left = Math.Clamp(_settings.WindowLeft, -32000, 32000);
-            int top = Math.Clamp(_settings.WindowTop, -32000, 32000);
-            var rect = new PixelRect(left, top,
-                (int)(width * scale), (int)(height * scale));
-            if (!Screens.All.Any(s => s.WorkingArea.Intersects(rect)))
-            {
-                WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                Width = width;
-                Height = height;
-                return;
-            }
-            Position = new PixelPoint(left, top);
+            bool hasSavedPosition = !(_settings.WindowLeft == -1 && _settings.WindowTop == -1);
+            var savedPoint = new PixelPoint(_settings.WindowLeft, _settings.WindowTop);
+            // 按保存点所在的屏幕取缩放与工作区：副屏/负坐标（主屏左侧）也能正确恢复
+            Screen? screen = null;
+            if (hasSavedPosition)
+                screen = Screens.All.FirstOrDefault(s => s.Bounds.Contains(savedPoint));
+            screen ??= Screens.Primary ?? Screens.All.FirstOrDefault();
+            double scale = screen?.Scaling is > 0 and var s ? s : (RenderScaling <= 0 ? 1 : RenderScaling);
+            var wa = screen?.WorkingArea;
+
+            // 工作区的 DIP 尺寸：窗口超过它时，高 DPI 小屏上右侧内容会被系统裁掉
+            double maxW = wa is null ? double.MaxValue : wa.Value.Width / scale;
+            double maxH = wa is null ? double.MaxValue : wa.Value.Height / scale;
+
+            double wantW = _settings.WindowWidth > 0 ? _settings.WindowWidth : Width;
+            double wantH = _settings.WindowHeight > 0 ? _settings.WindowHeight : Height;
+            // 先按屏幕上限收敛，再保证不低于最小尺寸（若屏幕比最小尺寸还小，则让位于屏幕）
+            double width = Math.Max(Math.Min(wantW, maxW), Math.Min(MinWidth, maxW));
+            double height = Math.Max(Math.Min(wantH, maxH), Math.Min(MinHeight, maxH));
+
             Width = width;
             Height = height;
+
+            if (wa is { } area)
+            {
+                int physW = (int)Math.Round(width * scale);
+                int physH = (int)Math.Round(height * scale);
+
+                if (hasSavedPosition)
+                {
+                    // 位置钳制进目标屏工作区，避免窗口落在屏幕外或右/下边缘被裁
+                    int left = Math.Clamp(_settings.WindowLeft, area.X, Math.Max(area.X, area.Right - physW));
+                    int top = Math.Clamp(_settings.WindowTop, area.Y, Math.Max(area.Y, area.Bottom - physH));
+                    Position = new PixelPoint(left, top);
+                }
+                else
+                {
+                    // 首次启动或未记录位置：在主屏居中
+                    Position = new PixelPoint(
+                        area.X + Math.Max(0, (area.Width - physW) / 2),
+                        area.Y + Math.Max(0, (area.Height - physH) / 2));
+                }
+            }
+
+            if (_settings.WindowMaximized) WindowState = WindowState.Maximized;
         }
         catch { /* 无效值忽略 */ }
     }
@@ -438,6 +534,7 @@ public partial class MainWindow : Window
         _settings.WheelMode = mode;
         SettingsStore.Save(_settings, SnapshotSettingsPath);
         MainViewer.WheelZooms = mode != "Navigate";
+        CompareViewer.WheelZooms = mode != "Navigate";
         SyncMenuChecks();
         ResetHint();
         ShowToast(mode == "Navigate" ? "滚轮：切换图片（Ctrl+滚轮缩放）" : "滚轮：缩放");
@@ -488,6 +585,7 @@ public partial class MainWindow : Window
 
         MainViewer.OnDropFiles += HandleMainDrop;
         MainViewer.WheelStepped += dir => Step(dir);
+        CompareViewer.WheelStepped += dir => Step(dir);
         CompareViewer.OnDropFiles += HandleCompareDrop;
         MainViewer.ScaleChanged += scale => {
             UpdateZoomLabel(scale, MainViewer.IsFitted);
@@ -517,9 +615,15 @@ public partial class MainWindow : Window
 
         KeyDown += OnKeyDown;
         KeyUp += OnKeyUp;
+        Deactivated += (_, _) =>
+        {
+            _deleteHeld = false;
+            MainViewer.ToggleLoupe(false);
+        };
         Closed += (_, _) =>
         {
             StopSlideshow();
+            _toastTimer.Stop();
             SaveWindowBounds();
             SaveSettings();
             // 缓存与剪贴板流活到窗口关闭才释放：缓存里是全尺寸位图；
@@ -618,7 +722,11 @@ public partial class MainWindow : Window
         if (sub is null) return;
         sub.Items.Clear();
 
-        var folders = _settings.RecentFolders.Where(Directory.Exists).Take(AppSettings.MaxRecentFolders).ToList();
+        // 只显示本地且当前存在的目录：历史 UNC 路径不做 Directory.Exists（会触发 SMB 认证并卡 UI）
+        var folders = _settings.RecentFolders
+            .Where(f => IsLocalFolderPath(f) && Directory.Exists(f))
+            .Take(AppSettings.MaxRecentFolders)
+            .ToList();
         if (folders.Count == 0)
         {
             sub.Items.Add(new MenuItem { Header = "（暂无）", IsEnabled = false });
@@ -631,9 +739,6 @@ public partial class MainWindow : Window
             item.Click += (_, _) => LoadFolder(captured);
             sub.Items.Add(item);
         }
-        // 清理不存在的目录
-        _settings.RecentFolders = folders;
-        if (targetSub is null) SaveSettings();
     }
 
     private MenuItem? FindRecentSub()
@@ -708,6 +813,8 @@ public partial class MainWindow : Window
     /// <summary>第二实例通过命名管道转发的打开请求：激活窗口并载入路径。</summary>
     public void OpenPathsFromExternal(string[] paths)
     {
+        // 过滤开关样式参数（-x），避免把选项当路径去载入
+        paths = paths.Where(p => !string.IsNullOrWhiteSpace(p) && !p.StartsWith('-')).ToArray();
         if (paths.Length == 0) return;
         try
         {
@@ -738,11 +845,19 @@ public partial class MainWindow : Window
         collected = _sort.Apply(collected);
         if (collected.Count == 0)
         {
-            // 空文件夹必须清空界面，否则主图/文件名/序号还挂着上一个文件夹的内容，看起来像没响应
-            _images = new List<ImageEntry>();
-            Strip.SetItems(_images, null, scrollIntoView: false);
-            ShowEmpty();
-            ShowToast("这个文件夹里没有可显示的图片");
+            if (paths.Any(p => Directory.Exists(p)))
+            {
+                // 空文件夹必须清空界面，否则主图/文件名/序号还挂着上一个文件夹的内容，看起来像没响应
+                _images = new List<ImageEntry>();
+                Strip.SetItems(_images, null, scrollIntoView: false);
+                ShowEmpty();
+                ShowToast("这个文件夹里没有可显示的图片");
+            }
+            else
+            {
+                // 传入的是非图片路径（命令行/管道）：提示即可，不要清掉当前正在看的列表
+                ShowToast("没有找到可显示的图片");
+            }
             return;
         }
         PresentList(collected, currentPath);
@@ -779,7 +894,8 @@ public partial class MainWindow : Window
 
     private void UpdateSortButton()
     {
-        BtnSort.Content = "排序：" + _sort.Title();
+        // 按钮固定显示"排序 ▾"保留下拉指示；当前排序放 ToolTip，放按钮文本里窄窗会先被裁
+        ToolTip.SetTip(BtnSort, "当前排序：" + _sort.Title());
     }
 
     private void BuildSortFlyout()
@@ -828,9 +944,10 @@ public partial class MainWindow : Window
         var entry = _images[index];
         NameLabel.Text = entry.Name;
         IndexLabel.Text = $"{index + 1} / {_images.Count}";
-        // Windows 惯例：标题栏带当前文件名，Alt+Tab / 任务栏可辨认
-        Title = $"{entry.Name} — PhotoLens";
+        Title = _appTitle;
 
+        _mainLoading = true;
+        if (_infoOn) InfoText.Text = "正在载入…";
         int version = ++_presentVersion;
         _ = LoadAndPresentAsync(entry, version);
 
@@ -848,7 +965,6 @@ public partial class MainWindow : Window
 
         Strip.SelectPath(entry.FullPath, scrollIntoView: scrollStrip);
         MainViewer.SetArrows(CanStep(-1), CanStep(1));
-        if (_infoOn) RefreshInfo();
     }
 
     private async Task LoadAndPresentAsync(ImageEntry entry, int version)
@@ -876,6 +992,7 @@ public partial class MainWindow : Window
                 if (IsStillCurrent(entry))
                 {
                     _current = null;
+                    _mainLoading = false;
                     MainViewer.ShowMessage("这张图片无法解码：" + entry.Name);
                     if (_infoOn) RefreshInfo();
                     ShowToast("无法解码 " + entry.Name);
@@ -903,6 +1020,7 @@ public partial class MainWindow : Window
     private void PresentCurrent(FullImage image)
     {
         _current = image;
+        _mainLoading = false;
         MainViewer.Present(image);
         UpdateZoomLabel(MainViewer.Scale, MainViewer.IsFitted);
         if (_infoOn) RefreshInfo();
@@ -910,6 +1028,11 @@ public partial class MainWindow : Window
 
     private void ShowEmpty()
     {
+        // 展示代次递增：清空后迟到的载入/拖入预览结果不得把旧图重新显示出来
+        _presentVersion++;
+        _loadVersion++;
+        _mainLoading = false;
+        StopSlideshow();
         _current = null;
         _currentIndex = -1;
         // 清空对比状态：否则删完最后一张后，旧 EXIF 与对比图还留在面板上
@@ -929,7 +1052,7 @@ public partial class MainWindow : Window
         NameLabel.Text = "PhotoLens";
         IndexLabel.Text = "";
         ZoomLabel.Text = "";
-        Title = "PhotoLens";
+        Title = _appTitle;
         MainViewer.ShowMessage("把图片或文件夹拖到这里\n或者按 Ctrl+O 打开");
         MainViewer.SetArrows(false, false);
         RebuildComparePicker();
@@ -960,12 +1083,18 @@ public partial class MainWindow : Window
 
     private void ToggleSlideshow()
     {
+        // 先处理"停止"：图片只剩 <2 张时也必须能停掉正在运行的幻灯片
+        if (_slideshowOn)
+        {
+            StopSlideshow();
+            return;
+        }
         if (_images.Count < 2)
         {
             ShowToast("至少需要两张图片才能幻灯片");
             return;
         }
-        if (_slideshowOn) StopSlideshow(); else StartSlideshow();
+        StartSlideshow();
     }
 
     private void StartSlideshow()
@@ -1032,6 +1161,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            _compareVersion++;
             _comparePath = path;
             if (updatePicker)
             {
@@ -1091,8 +1221,10 @@ public partial class MainWindow : Window
     {
         try
         {
+            int version = _compareVersion;
             // 目录展开可能很慢，放后台线程，避免拖入大文件夹时 UI 假死
             var files = await Task.Run(() => ImageCatalog.CollectFromPaths(paths));
+            if (!_compareOn || version != _compareVersion) return;
             if (files.Count == 0)
             {
                 ShowToast("没有找到可对比的图片");
@@ -1118,6 +1250,7 @@ public partial class MainWindow : Window
     {
         // 收集阶段就占据新的展示代次：两次拖入并发时，旧的大目录即使后完成也不能覆盖新拖入
         int version = ++_presentVersion;
+        _loadVersion++;
         try
         {
             var files = await Task.Run(() => ImageCatalog.CollectFromPaths(paths));
@@ -1137,33 +1270,50 @@ public partial class MainWindow : Window
 
     private async Task LoadAndDropInAsync(string path)
     {
-        int version = ++_presentVersion; // 拖入预览也算一次"当前展示"，让在途的列表载入作废
+        // 拖入预览也算一次"当前展示"：展示与载入两套代次都作废在途列表载入
+        int version = ++_presentVersion;
+        _loadVersion++;
+        _mainLoading = true;
         try
         {
-            var loaded = await ImageStore.LoadAsync(path);
-            if (version != _presentVersion)
-            {
-                // 迟到结果不能直接丢弃：它没有进入缓存，也不会再有人释放
-                if (loaded is not null) _imageStore.Put(loaded);
-                return;
-            }
+            // 先查缓存：同一文件如果已经在对比栏等地方解码过，复用同一实例，
+            // 避免重复解码并在 Put 覆盖时释放仍被另一视图持有的位图。
+            var loaded = _imageStore.Get(path);
             if (loaded is null)
             {
-                ShowToast("无法解码 " + Path.GetFileName(path));
+                var decoded = await ImageStore.LoadAsync(path);
+                if (version != _presentVersion)
+                {
+                    // 迟到结果不能直接丢弃：它没有进入缓存，也不会再有人释放
+                    if (decoded is not null) _imageStore.Put(decoded);
+                    return;
+                }
+                if (decoded is null)
+                {
+                    _mainLoading = false;
+                    ShowToast("无法解码 " + Path.GetFileName(path));
+                    return;
+                }
+                _imageStore.Put(decoded);
+                loaded = decoded;
+            }
+            else if (version != _presentVersion)
+            {
                 return;
             }
-            _imageStore.Put(loaded);
             // 必须登记为当前图：删除/另存为/复制都按 _current 定位，
             // 否则拖入预览后这些操作会作用到列表里上一张图上（误删真实文件）。
             _current = loaded;
+            _mainLoading = false;
             MainViewer.Present(loaded);
             NameLabel.Text = Path.GetFileName(path);
             IndexLabel.Text = "拖入预览";
-            Title = $"{Path.GetFileName(path)} — PhotoLens";
+            Title = _appTitle;
             if (_infoOn) RefreshInfo();
         }
         catch (Exception ex)
         {
+            _mainLoading = false;
             ShowToast($"无法显示 {Path.GetFileName(path)}：{ex.Message}");
         }
     }
@@ -1278,7 +1428,7 @@ public partial class MainWindow : Window
         }
         lines.Add("");
         // 用解码时预缓存的 directories，避免重复磁盘读取
-        lines.AddRange(ExifLines.Build(image.Path, image.PixelWidth, image.PixelHeight, image.ModifiedUtc, image.CachedDirectories));
+        lines.AddRange(ExifLines.Build(image.Path, image.DisplayWidth, image.DisplayHeight, image.ModifiedUtc, image.CachedDirectories));
         InfoText.Text = string.Join('\n', lines);
     }
 
@@ -1302,7 +1452,7 @@ public partial class MainWindow : Window
 
         if (_showStrip)
         {
-            grid.ColumnDefinitions = new ColumnDefinitions("232,Auto,1*");
+            grid.ColumnDefinitions = new ColumnDefinitions("232,Auto,1*,Auto");
             if (grid.ColumnDefinitions[0].Width.Value >= 120)
                 grid.ColumnDefinitions[0].Width = new GridLength(_stripWidth);
             ApplyColumnConstraints();
@@ -1313,7 +1463,7 @@ public partial class MainWindow : Window
             // 记住用户拖好的宽度，重新显示时不要跳回默认值
             if (grid.ColumnDefinitions.Count > 0 && grid.ColumnDefinitions[0].ActualWidth >= 120)
                 _stripWidth = grid.ColumnDefinitions[0].ActualWidth;
-            grid.ColumnDefinitions = new ColumnDefinitions("0,0,1*");
+            grid.ColumnDefinitions = new ColumnDefinitions("0,0,1*,Auto");
             BtnList.Content = "显示列表";
         }
     }
@@ -1364,7 +1514,13 @@ public partial class MainWindow : Window
             // Windows 惯例：Home / End 跳首尾，Delete 删除到回收站，F5 幻灯片
             case Key.Home: if (_images.Count > 0) { SelectIndex(0); e.Handled = true; } break;
             case Key.End: if (_images.Count > 0) { SelectIndex(_images.Count - 1); e.Handled = true; } break;
-            case Key.Delete: _ = DeleteCurrentFileAsync(); e.Handled = true; break;
+            case Key.Delete:
+                // 忽略按住不放的按键自动重复：否则会长按 Delete 连续删掉整组文件
+                if (_deleteHeld) { e.Handled = true; break; }
+                _deleteHeld = true;
+                _ = DeleteCurrentFileAsync();
+                e.Handled = true;
+                break;
             case Key.F5: ToggleSlideshow(); e.Handled = true; break;
             case Key.Space:
                 if (MainViewer.Current is not null)
@@ -1407,7 +1563,13 @@ public partial class MainWindow : Window
 
     private void OnKeyUp(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Z && e.KeyModifiers == KeyModifiers.None)
+        if (e.Key == Key.Delete)
+        {
+            _deleteHeld = false;
+            return;
+        }
+        // 松开 Z 就关闭放大镜，不再要求"此时修饰键仍为空"（否则按住 Z 时按了 Ctrl/Shift 会关不掉）
+        if (e.Key == Key.Z)
         {
             MainViewer.ToggleLoupe(false);
             e.Handled = true;
@@ -1435,7 +1597,11 @@ public partial class MainWindow : Window
         items.Add(copyFile);
 
         var copyPath = new MenuItem { Header = "复制文件路径" };
-        copyPath.Click += async (_, _) => await CopyTextAsync(PathOf(isMain) ?? "");
+        copyPath.Click += async (_, _) =>
+        {
+            if (isMain && _mainLoading) { ShowToast("图片仍在加载，请稍候"); return; }
+            await CopyTextAsync(PathOf(isMain) ?? "");
+        };
         items.Add(copyPath);
 
         var reveal = new MenuItem { Header = "打开文件所在的位置" };
@@ -1500,6 +1666,7 @@ public partial class MainWindow : Window
 
     private async Task CopyCurrentFile(bool isMain)
     {
+        if (isMain && _mainLoading) { ShowToast("图片仍在加载，请稍候"); return; }
         var path = PathOf(isMain);
         if (path is null) return;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -1519,6 +1686,7 @@ public partial class MainWindow : Window
 
     private async Task CopyCurrentBitmapAsync(bool isMain)
     {
+        if (isMain && _mainLoading) { ShowToast("图片仍在加载，请稍候"); return; }
         var viewer = isMain ? MainViewer : CompareViewer;
         var image = viewer.Current;
         if (image is null) return;
@@ -1552,6 +1720,13 @@ public partial class MainWindow : Window
             await clipboard.SetDataObjectAsync(data);
             // 不立即释放上一份：剪贴板可能是延迟渲染，消费者要读到流关闭/进程退出
             _clipboardStreams.Add(ms);
+            // 只保留最近两份，防止反复复制大图把内存无限堆高
+            while (_clipboardStreams.Count > 2)
+            {
+                var stale = _clipboardStreams[0];
+                _clipboardStreams.RemoveAt(0);
+                try { stale.Dispose(); } catch { }
+            }
             ShowToast("已复制图像");
         }
         catch
@@ -1585,6 +1760,7 @@ public partial class MainWindow : Window
     /// <summary>调用 Windows Shell 动词（openas / properties），与资源管理器右键菜单一致。</summary>
     private void LaunchShellVerb(bool isMain, string verb)
     {
+        if (isMain && _mainLoading) { ShowToast("图片仍在加载，请稍候"); return; }
         var path = PathOf(isMain);
         if (string.IsNullOrEmpty(path)) return;
         try
@@ -1600,6 +1776,7 @@ public partial class MainWindow : Window
 
     private async Task SaveCurrentAsAsync(bool isMain, bool jpeg)
     {
+        if (isMain && _mainLoading) { ShowToast("图片仍在加载，请稍候"); return; }
         var viewer = isMain ? MainViewer : CompareViewer;
         var image = viewer.Current;
         if (image is null) return;
@@ -1662,12 +1839,43 @@ public partial class MainWindow : Window
             encodedStream.Dispose();
             return;
         }
+        // 目标就是原图时拒绝写入：无变换的另存为默认文件名与原图同名，不能降质覆盖原图
+        if (string.Equals(file.Path.LocalPath, image.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            encodedStream.Dispose();
+            ShowToast("不能覆盖原图，请另选文件名");
+            return;
+        }
         try
         {
-            await using var stream = await file.OpenWriteAsync();
-            // OpenWriteAsync 不保证截断：保存到更大的同名文件时旧尾部会残留、产物损坏
-            stream.SetLength(0);
-            await encodedStream.CopyToAsync(stream);
+            // 先写同目录临时文件再原子替换：磁盘满/中断不会把已存在的目标文件毁成空/半截
+            var destPath = file.Path.LocalPath;
+            var tmpPath = string.IsNullOrEmpty(destPath) ? "" : destPath + ".tmp";
+            if (!string.IsNullOrEmpty(destPath) && Path.IsPathRooted(destPath))
+            {
+                try
+                {
+                    await using (var tmp = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        encodedStream.Position = 0;
+                        await encodedStream.CopyToAsync(tmp);
+                    }
+                    File.Move(tmpPath, destPath, overwrite: true);
+                }
+                catch
+                {
+                    try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                    throw;
+                }
+            }
+            else
+            {
+                await using var stream = await file.OpenWriteAsync();
+                // OpenWriteAsync 不保证截断：保存到更大的同名文件时旧尾部会残留、产物损坏
+                stream.SetLength(0);
+                encodedStream.Position = 0;
+                await encodedStream.CopyToAsync(stream);
+            }
             ShowToast("已保存 " + file.Name);
         }
         catch (Exception ex)
@@ -1732,8 +1940,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 按路径定位列表行（上面已计算）；版本用于判断确认框期间列表是否被整体重建
-        int versionAtStart = _loadVersion;
         bool canRecycle = NativeMethods.CanRecycle(path);
 
         _deleting = true;
@@ -1751,7 +1957,8 @@ public partial class MainWindow : Window
 
             // 在 UI 线程同步删除：Shell 的"Nuke 警告"对话框需要消息泵，
             // 丢到线程池线程上会弹不出来，那就等于又退化为静默永久删除。
-            (int code, bool wasAborted) = NativeMethods.DeleteToRecycleBin(path, allowNukeWarning: canRecycle);
+            IntPtr hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+            (int code, bool wasAborted) = NativeMethods.DeleteToRecycleBin(path, hwnd, allowNukeWarning: canRecycle);
             if (wasAborted) return;
             if (code != 0)
                 throw new InvalidOperationException("SHFileOperation failed: " + code);
@@ -1761,21 +1968,20 @@ public partial class MainWindow : Window
             DetachImage(path);
             _imageStore.Remove(path)?.Dispose();
 
-            bool listRowStillValid = listIndex >= 0 && versionAtStart == _loadVersion
-                && listIndex < _images.Count && PathEquals(_images[listIndex].FullPath, path);
-
-            if (listRowStillValid)
+            // 按路径在当前列表里重新定位（不再依赖确认框前的旧下标：期间可能被排序/重建）
+            int currentIndex = _images.FindIndex(i => PathEquals(i.FullPath, path));
+            if (currentIndex >= 0)
             {
-                _images.RemoveAt(listIndex);
+                _images.RemoveAt(currentIndex);
                 if (_comparePath is not null && PathEquals(_comparePath, path)) _comparePath = null;
                 Strip.SetItems(_images, null, scrollIntoView: false);
                 RebuildComparePicker();
-                if (_images.Count > 0) SelectIndex(Math.Min(listIndex, _images.Count - 1));
+                if (_images.Count > 0) SelectIndex(Math.Min(currentIndex, _images.Count - 1));
                 else ShowEmpty();
             }
             else
             {
-                // 拖入预览图，或列表在确认框期间已被切换：只删文件，不动当前列表
+                // 拖入预览图，或列表在确认框期间已被切换成不含该文件的列表：只删文件，不动列表
                 if (_comparePath is not null && PathEquals(_comparePath, path))
                 {
                     _comparePath = null;
@@ -1786,6 +1992,7 @@ public partial class MainWindow : Window
                 else
                     ShowEmpty();
             }
+            if (_images.Count < 2) StopSlideshow();
             UpdateToolbarEnabled();
             // 回收站可用时是"移到回收站"，不可用时是用户确认过的永久删除，文案不能混
             ShowToast((canRecycle ? "已移到回收站：" : "已永久删除：") + Path.GetFileName(path));
@@ -1954,11 +2161,12 @@ public partial class MainWindow : Window
         /// allowNukeWarning=true 时，若文件无法回收而将被永久删除，Shell 会弹一次警告
         /// （部分覆盖 FOF_NOCONFIRMATION）；已在应用内确认过永久删除的调用方可传 false 避免二次打扰。</summary>
         /// <returns>Code：0=成功，其他=Shell 错误码；Aborted：操作被中止（用户取消或系统拒绝）。</returns>
-        public static (int Code, bool Aborted) DeleteToRecycleBin(string path, bool allowNukeWarning)
+        public static (int Code, bool Aborted) DeleteToRecycleBin(string path, IntPtr owner, bool allowNukeWarning)
         {
             var op = new SHFILEOPSTRUCTW
             {
-                hwnd = IntPtr.Zero,
+                // 绑定主窗口：Shell 的"无法回收将永久删除"警告框不会被主窗遮住
+                hwnd = owner,
                 wFunc = FO_DELETE,
                 pFrom = path + "\0\0", // 双 null 结尾
                 fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
@@ -2008,9 +2216,10 @@ public partial class MainWindow : Window
         const int maxLength = 4000;
         if (message.Length > maxLength) message = message[..maxLength] + "…";
         var sb = new System.Text.StringBuilder(message.Length);
+        // 全部控制字符（含换行/制表）替换为空格：日志保持单行，防止伪造多行记录
         foreach (char c in message)
         {
-            sb.Append(char.IsControl(c) && c != '\n' && c != '\r' && c != '\t' ? ' ' : c);
+            sb.Append(char.IsControl(c) ? ' ' : c);
         }
         return sb.ToString();
     }

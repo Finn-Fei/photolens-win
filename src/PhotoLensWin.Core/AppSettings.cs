@@ -20,6 +20,8 @@ public sealed class AppSettings
     public int WindowTop { get; set; } = -1;
     public int WindowWidth { get; set; } = 1280;
     public int WindowHeight { get; set; } = 800;
+    /// <summary>上次关闭时是否处于最大化；恢复窗口时还原。</summary>
+    public bool WindowMaximized { get; set; }
 
     // 新增：暗色/亮色/跟随系统主题（System / Dark / Light）
     public string Theme { get; set; } = "Dark";
@@ -61,8 +63,9 @@ public static class SettingsStore
             if (settings is null) return new AppSettings();
             // 旧版本设置文件无 RecentFolders / Theme：补默认值
             settings.RecentFolders = NormalizeRecentFolders(settings.RecentFolders ?? new List<string>());
-            if (string.IsNullOrEmpty(settings.Theme)) settings.Theme = "Dark";
-            if (string.IsNullOrEmpty(settings.WheelMode)) settings.WheelMode = "Zoom";
+            // 非法枚举值按白名单回退，避免"菜单没有勾选但行为是跟随系统"的不一致
+            settings.Theme = settings.Theme is "System" or "Dark" or "Light" ? settings.Theme : "Dark";
+            settings.WheelMode = settings.WheelMode is "Zoom" or "Navigate" ? settings.WheelMode : "Zoom";
             return settings;
         }
         catch
@@ -74,14 +77,18 @@ public static class SettingsStore
     public static void Save(AppSettings settings, string? path = null)
     {
         path ??= DefaultPath;
+        var tmp = path + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(path, JsonSerializer.Serialize(settings, JsonOptions));
+            // 先写同目录临时文件再原子替换：写入中断不会把原 settings.json 截断成半截 JSON
+            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOptions));
+            File.Move(tmp, path, overwrite: true);
         }
         catch
         {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             // 持久化失败不影响使用
         }
     }

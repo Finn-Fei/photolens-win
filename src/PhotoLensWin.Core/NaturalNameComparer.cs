@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 
 namespace PhotoLensWin.Core;
 
@@ -18,6 +19,10 @@ public static class NaturalNameComparer
         if (ReferenceEquals(a, b)) return 0;
         if (a is null) return -1;
         if (b is null) return 1;
+
+        // 分解形式重音（e + U+0301）与预组合字符归一化后再逐字符比较，避免同一名字排成两组
+        if (!a.IsNormalized(NormalizationForm.FormC)) a = a.Normalize(NormalizationForm.FormC);
+        if (!b.IsNormalized(NormalizationForm.FormC)) b = b.Normalize(NormalizationForm.FormC);
 
         int ia = 0, ib = 0;
         var culture = CultureInfo.CurrentCulture;

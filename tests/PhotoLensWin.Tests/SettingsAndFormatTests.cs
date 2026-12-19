@@ -65,6 +65,7 @@ public class SettingsAndFormatTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, "0 KB")]
     [InlineData(500, "1 KB")]
     [InlineData(5000, "5 KB")]
     [InlineData(1024, "1 KB")]
@@ -114,11 +115,25 @@ public class SettingsAndFormatTests : IDisposable
     public void Load_OversizedFile_FallsBackToDefaults()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        File.WriteAllText(_path, new string('x', (int)AppSettings.MaxSettingsFileBytes + 1));
+        // 必须是"合法 JSON 但超过大小上限"：若写成非法文本，删掉大小闸值也会走异常回退，测试会空转
+        var padding = new string('x', (int)AppSettings.MaxSettingsFileBytes + 1);
+        File.WriteAllText(_path,
+            "{\"SortRule\":\"SizeLarge\",\"RecentFolders\":[\"" + padding + "\"]}");
 
         var settings = SettingsStore.Load(_path);
         Assert.Equal(nameof(PhotoSort.NameAscending), settings.SortRule);
         Assert.Empty(settings.RecentFolders);
+    }
+
+    [Fact]
+    public void Load_InvalidThemeOrWheelMode_FallsBackToDefaults()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        File.WriteAllText(_path, "{\"Theme\":\"Blue\",\"WheelMode\":\"Spin\"}");
+
+        var settings = SettingsStore.Load(_path);
+        Assert.Equal("Dark", settings.Theme);
+        Assert.Equal("Zoom", settings.WheelMode);
     }
 
     // ── 主目录缩写：大小写不敏感 + 目录边界 ────────────────────────

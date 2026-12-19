@@ -19,6 +19,7 @@ public static class ExifLines
     public static string SizeText(long bytes)
     {
         const double mb = 1024 * 1024;
+        if (bytes <= 0) return "0 KB";
         return bytes >= mb
             ? $"{bytes / mb:F1} MB"
             : $"{Math.Max(1, Math.Round(bytes / 1024.0)):F0} KB";
@@ -60,10 +61,17 @@ public static class ExifLines
                 var shooting = new List<string>();
                 if (subIfd.TryGetDouble(ExifDirectoryBase.TagExposureTime, out var exp) && exp > 0)
                 {
-                    // 0.4s 的倒数 2.5 必须进到 3（1/3s）：默认银行家舍入会得到 1/2s
-                    shooting.Add(exp < 1
-                        ? $"1/{(int)Math.Round(1 / exp, MidpointRounding.AwayFromZero)}s"
-                        : string.Format(CultureInfo.InvariantCulture, "{0:F1}s", exp));
+                    // 0.4s 的倒数 2.5 必须进到 3（1/3s）：默认银行家舍入会得到 1/2s。
+                    // 极小/异常值不要走到 int 舍入：1/exp 溢出后会输出垃圾或负数。
+                    double inv = 1 / exp;
+                    if (exp < 1 && double.IsFinite(inv) && inv < int.MaxValue)
+                    {
+                        shooting.Add($"1/{(int)Math.Round(inv, MidpointRounding.AwayFromZero)}s");
+                    }
+                    else
+                    {
+                        shooting.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.###}s", exp));
+                    }
                 }
                 if (subIfd.TryGetDouble(ExifDirectoryBase.TagFNumber, out var f) && f > 0)
                 {

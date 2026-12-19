@@ -56,7 +56,7 @@ public class ExifOrientationTests
     }
 
     [Fact]
-    public void Orientation7_MirrorsHorizontallyThenRotates270()
+    public void Orientation7_MirrorsHorizontallyThenRotates90Clockwise()
     {
         // 关键回归：原实现写成 (0,1,-1,0,W,0)，与方向 5 混淆，实拍方向 7 会转置错误
         AssertMaps(7, (0, 0, 2, 4), (4, 0, 2, 0), (0, 2, 0, 4), (4, 2, 0, 0));

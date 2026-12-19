@@ -26,15 +26,19 @@
           <SolidColorBrush x:Key="DropHighlightFill" Color="#1F4E84D4" />
           <SolidColorBrush x:Key="OnScrim" Color="#FFFFFF" />
           <SolidColorBrush x:Key="ArrowForeground" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="ArrowBackground" Color="#66000000" />
-          <SolidColorBrush x:Key="ArrowBorder" Color="#33FFFFFF" />
+          <SolidColorBrush x:Key="ArrowBackground" Color="#CC1E2126" />
+          <SolidColorBrush x:Key="ArrowBorder" Color="#6B727A" />
           <SolidColorBrush x:Key="ArrowHover" Color="#AA2E5C99" />
           <SolidColorBrush x:Key="ArrowPressed" Color="#CC2E5C99" />
-          <SolidColorBrush x:Key="MenuBackground" Color="#1F2124" />
+          <SolidColorBrush x:Key="FocusRing" Color="#5C99FF" />
+          <SolidColorBrush x:Key="CardHoverBorder" Color="#6E7681" />
+          <SolidColorBrush x:Key="ToastForeground" Color="#E5E7EB" />
+          <SolidColorBrush x:Key="FilmstripBackground" Color="#121416" />
+          <SolidColorBrush x:Key="MenuBackground" Color="#17191C" />
           <SolidColorBrush x:Key="MenuForeground" Color="#E5E7EB" />
           <SolidColorBrush x:Key="MenuHover" Color="#2A2D31" />
-          <SolidColorBrush x:Key="ToolbarBackground" Color="#181A1D" />
-          <SolidColorBrush x:Key="DividerBackground" Color="#24282C" />
+          <SolidColorBrush x:Key="ToolbarBackground" Color="#17191C" />
+          <SolidColorBrush x:Key="DividerBackground" Color="#3A4149" />
           <SolidColorBrush x:Key="StatusBackground" Color="#101214" />
           <SolidColorBrush x:Key="BarForeground" Color="#C9CDD2" />
           <SolidColorBrush x:Key="HintForeground" Color="#B7BDC4" />
@@ -47,6 +51,8 @@
           <SolidColorBrush x:Key="ToolHover" Color="#2A2D31" />
           <SolidColorBrush x:Key="ToggleOn" Color="#2E5C99" />
           <SolidColorBrush x:Key="ToggleOnHover" Color="#3A6FB5" />
+          <SolidColorBrush x:Key="TitleBarBackground" Color="#0E0F10" />
+          <SolidColorBrush x:Key="TitleBarForeground" Color="#E5E7EB" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="AppBackground" Color="#F4F5F7" />
@@ -61,15 +67,19 @@
           <SolidColorBrush x:Key="OnScrim" Color="#FFFFFF" />
           <!-- 浅色主题必须用深箭头 + 浅底：原白箭头在 #F4F5F7 上几乎不可见 -->
           <SolidColorBrush x:Key="ArrowForeground" Color="#1F2328" />
-          <SolidColorBrush x:Key="ArrowBackground" Color="#F2FFFFFF" />
-          <SolidColorBrush x:Key="ArrowBorder" Color="#D6DAE0" />
+          <SolidColorBrush x:Key="ArrowBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ArrowBorder" Color="#7A828C" />
           <SolidColorBrush x:Key="ArrowHover" Color="#E8F0FA" />
           <SolidColorBrush x:Key="ArrowPressed" Color="#D5E4F5" />
+          <SolidColorBrush x:Key="FocusRing" Color="#2563EB" />
+          <SolidColorBrush x:Key="CardHoverBorder" Color="#9AA3AD" />
+          <SolidColorBrush x:Key="ToastForeground" Color="#1F2328" />
+          <SolidColorBrush x:Key="FilmstripBackground" Color="#ECEEF1" />
           <SolidColorBrush x:Key="MenuBackground" Color="#FFFFFF" />
           <SolidColorBrush x:Key="MenuForeground" Color="#1F2328" />
           <SolidColorBrush x:Key="MenuHover" Color="#E9ECEF" />
           <SolidColorBrush x:Key="ToolbarBackground" Color="#ECEEF1" />
-          <SolidColorBrush x:Key="DividerBackground" Color="#D6DAE0" />
+          <SolidColorBrush x:Key="DividerBackground" Color="#C3CAD2" />
           <SolidColorBrush x:Key="StatusBackground" Color="#E8EAED" />
           <SolidColorBrush x:Key="BarForeground" Color="#4B5563" />
           <SolidColorBrush x:Key="HintForeground" Color="#5B6470" />
@@ -82,6 +92,8 @@
           <SolidColorBrush x:Key="ToolHover" Color="#DFE3E8" />
           <SolidColorBrush x:Key="ToggleOn" Color="#2E5C99" />
           <SolidColorBrush x:Key="ToggleOnHover" Color="#3A6FB5" />
+          <SolidColorBrush x:Key="TitleBarBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="TitleBarForeground" Color="#1F2328" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>

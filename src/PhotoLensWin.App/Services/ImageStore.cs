@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Media.Imaging;
@@ -26,6 +28,12 @@ public sealed class ImageStore : IDisposable
     private static readonly ConcurrentDictionary<string, Task<FullImage?>> InFlight =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>全量解码并发上限：快速连续切图时避免同时解码多张 200M 像素大图把内存打爆。</summary>
+    private static readonly SemaphoreSlim DecodeGate = new(2, 2);
+
+    private readonly List<FullImage> _deferredDispose = new();
+    private bool _disposed;
+
     public int Capacity { get; set; } = 3;
 
     public FullImage? Get(string path) =>
@@ -41,8 +49,18 @@ public sealed class ImageStore : IDisposable
 
     public void Put(FullImage image)
     {
+        // 窗口关闭后仍有在途解码完成时会走到这里：直接释放，不能塞进已销毁的缓存
+        if (_disposed)
+        {
+            SafeDispose(image);
+            return;
+        }
+
+        FlushDeferred();
+
         // 同键覆盖必须显式释放旧实例：ConcurrentDictionary 索引器会丢弃被替换的值，
         // 不释放就永久泄漏一份全尺寸位图（含 SKBitmap 原生像素），单张 24MP ≈ 192MB。
+        // 但旧实例若仍被主图/对比图引用，必须先延后，等它不再被保护时再释放。
         FullImage? replaced = null;
         if (_cache.TryGetValue(image.Path, out var existing) &&
             existing.Image is not null && !ReferenceEquals(existing.Image, image))
@@ -52,7 +70,11 @@ public sealed class ImageStore : IDisposable
 
         _cache[image.Path] = (image, image.ByteCost);
 
-        if (replaced is not null) SafeDispose(replaced);
+        if (replaced is not null)
+        {
+            if (IsProtected?.Invoke(replaced) == true) _deferredDispose.Add(replaced);
+            else SafeDispose(replaced);
+        }
 
         while (_cache.Count > Capacity)
         {
@@ -76,14 +98,28 @@ public sealed class ImageStore : IDisposable
         }
     }
 
+    /// <summary>释放延后队列中已不再被任何视图引用的实例（下次 Put 或关闭时调用）。</summary>
+    private void FlushDeferred()
+    {
+        for (int i = _deferredDispose.Count - 1; i >= 0; i--)
+        {
+            if (IsProtected?.Invoke(_deferredDispose[i]) == true) continue;
+            SafeDispose(_deferredDispose[i]);
+            _deferredDispose.RemoveAt(i);
+        }
+    }
+
     /// <summary>释放缓存中的全部实例（窗口关闭时调用）。</summary>
     public void Dispose()
     {
+        _disposed = true;
         foreach (var (_, value) in _cache)
         {
             SafeDispose(value.Image);
         }
         _cache.Clear();
+        foreach (var image in _deferredDispose) SafeDispose(image);
+        _deferredDispose.Clear();
     }
 
     private static void SafeDispose(FullImage image)
@@ -108,11 +144,21 @@ public sealed class ImageStore : IDisposable
             var tcs = new TaskCompletionSource<FullImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!InFlight.TryAdd(path, tcs.Task)) continue;
 
-            _ = Task.Run(() =>
+            _ = Task.Run(async () =>
             {
-                try { tcs.SetResult(LoadCore(path)); }
+                bool acquired = false;
+                try
+                {
+                    await DecodeGate.WaitAsync().ConfigureAwait(false);
+                    acquired = true;
+                    tcs.SetResult(LoadCore(path));
+                }
                 catch { tcs.SetResult(null); }
-                finally { InFlight.TryRemove(path, out _); }
+                finally
+                {
+                    if (acquired) DecodeGate.Release();
+                    InFlight.TryRemove(path, out _);
+                }
             });
             return tcs.Task;
         }
@@ -124,25 +170,26 @@ public sealed class ImageStore : IDisposable
         Bitmap? bitmap = null;
         try
         {
-            // 先按像素上限拒绝畸形/炸弹图，避免一次性申请 GB 级缓冲
-            if (!ImageGuards.WithinPixelBudget(path)) return null;
-
             using var stream = File.OpenRead(path);
-            sk = SKBitmap.Decode(stream);
-            if (sk is null) return null;
+            using var codec = SKCodec.Create(stream);
+            if (codec is null) return null;
 
-            // Skia 解码色型随平台/来源而变；显示端固定按 Bgra8888 解释，先统一转换
-            if (sk.ColorType != SKColorType.Bgra8888)
+            // 先按像素上限拒绝畸形/炸弹图，避免一次性申请 GB 级缓冲；
+            // 用同一个 codec 直接解码，避免"检查一次、解码时文件已被替换"绕过预算。
+            var codecInfo = codec.Info;
+            long pixels = (long)codecInfo.Width * codecInfo.Height;
+            if (pixels <= 0 || pixels > ImageGuards.MaxPixelCount) return null;
+
+            // 显示端固定按 Bgra8888 解释：让 Skia 解码时直接输出 Bgra8888/Premul
+            var decodeInfo = new SKImageInfo(
+                codecInfo.Width, codecInfo.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            sk = new SKBitmap(decodeInfo);
+            var decodeResult = codec.GetPixels(decodeInfo, sk.GetPixels());
+            if (decodeResult != SKCodecResult.Success && decodeResult != SKCodecResult.IncompleteInput)
             {
-                var converted = sk.Copy(SKColorType.Bgra8888);
-                if (converted is null)
-                {
-                    // 转换失败时不能把原色型缓冲按 Bgra 解释：会 R/B 通道互换出偏色
-                    sk.Dispose();
-                    return null;
-                }
                 sk.Dispose();
-                sk = converted;
+                sk = null;
+                return null;
             }
 
             bitmap = new Bitmap(

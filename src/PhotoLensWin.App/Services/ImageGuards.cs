@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using SkiaSharp;
 
@@ -18,6 +19,21 @@ public static class ImageGuards
         try
         {
             using var stream = File.OpenRead(path);
+            return WithinPixelBudget(stream);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    /// <summary>在已打开的流上检查像素预算（调用方负责把流位置复位）。
+    /// 与解码共用同一个流，避免"检查一次、解码时文件已被替换"绕过预算。</summary>
+    public static bool WithinPixelBudget(Stream stream)
+    {
+        try
+        {
+            if (!stream.CanSeek) return true;
             using var codec = SKCodec.Create(stream);
             if (codec is null) return true;
             var info = codec.Info;

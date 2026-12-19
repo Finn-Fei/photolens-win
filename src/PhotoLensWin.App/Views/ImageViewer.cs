@@ -39,10 +39,9 @@ public class ImageViewer : Control
     private readonly TextBlock _message = new();
     private readonly Border _dropHighlight = new();
     private readonly Border _loupe = new();
-    // 自绘控件没有 FocusAdorner：用一层描边自己做可见的键盘焦点提示
+    // 自绘控件没有 FocusAdorner：用一层描边自己做可见的键盘焦点提示（颜色走主题 token）
     private readonly Border _focusRing = new()
     {
-        BorderBrush = Brushes.DodgerBlue,
         BorderThickness = new Thickness(2),
         CornerRadius = new CornerRadius(4),
         Margin = new Thickness(2),
@@ -80,6 +79,11 @@ public class ImageViewer : Control
     {
         ClipToBounds = true;
         Focusable = true;
+
+        // 透明底让整个控件矩形可命中：否则空态拖放/letterbox 区的滚轮、双击、平移都会落到窗口上
+        _root.Background = Brushes.Transparent;
+        _focusRing[!Border.BorderBrushProperty] =
+            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("FocusRing");
 
         _message.TextAlignment = TextAlignment.Center;
         _message.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
@@ -122,8 +126,15 @@ public class ImageViewer : Control
         PointerReleased += OnReleased;
         PointerExited += (_, _) => { if (_loupeActive) ToggleLoupe(false); };
         PointerCaptureLost += (_, _) => _pointerPanning = false;
-        GotFocus += (_, _) => _focusRing.IsVisible = true;
-        LostFocus += (_, _) => _focusRing.IsVisible = false;
+        // 只有键盘导航才显示焦点环：鼠标点画布不该常驻一个亮框
+        GotFocus += (_, e) => _focusRing.IsVisible = e.NavigationMethod != NavigationMethod.Pointer;
+        LostFocus += (_, _) =>
+        {
+            _focusRing.IsVisible = false;
+            _pointerPanning = false;
+            _pinchActive = false;
+            if (_loupeActive) ToggleLoupe(false);
+        };
         PointerWheelChanged += OnWheel;
         DoubleTapped += OnDoubleTapped;
         SizeChanged += OnResized;
@@ -292,7 +303,6 @@ public class ImageViewer : Control
             _pointerPanning = true;
             _panLast = point.Position;
             e.Pointer.Capture(this);
-            Focus();
             e.Handled = true;
         }
     }

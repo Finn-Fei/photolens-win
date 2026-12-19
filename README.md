@@ -18,7 +18,7 @@
 - **画质评分**（信息面板，按规则计算）：0.30 锐度 + 0.20 曝光 + 0.20 对比 + 0.18 分辨率 + 0.12 色彩；夜景图不因整体偏暗而扣曝光分
 - **图片信息**（`I`）：像素尺寸、文件大小与格式、EXIF 拍摄参数、修改时间、路径
 - **旋转**（`R` / `Ctrl+R`）：顺时针 90°，仅显示期生效
-- **右键菜单**：复制图像 / 复制文件 / 复制文件路径 / 打开文件所在的位置 / 打开方式 / 属性 / 另存为 JPEG / 另存为 PNG
+- **右键菜单**：复制图像 / 复制文件 / 复制文件路径 / 打开文件所在的位置 / 打开方式 / 属性 / 另存为 JPEG / 另存为 PNG / 移到回收站
 - **设置持久化**：上次文件夹、排序规则、列表显隐、主题（含跟随系统）、滚轮行为记忆在 `%APPDATA%/PhotoLensWin/settings.json`
 
 ## 支持的格式
@@ -29,7 +29,7 @@
 
 ## 下载与运行（Windows）
 
-1. 打开 [发行版页面](https://gitee.com/Finn-Wangfei/photolens-win/releases)，下载 `PhotoLensWin-1.2.9-win-x64.zip`
+1. 打开 [发行版页面](https://gitee.com/Finn-Wangfei/photolens-win/releases)，下载 `PhotoLensWin-1.3.0-win-x64.zip`
 2. 解压到任意目录，双击 `PhotoLensWin.App.exe`
 3. 首次运行若出现「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」（程序未做代码签名）
 
@@ -46,14 +46,14 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
-# 产物：dist\PhotoLensWin-1.2.9-win-x64.zip
+# 产物：dist\PhotoLensWin-1.3.0-win-x64.zip
 ```
 
 ### 手动构建 / 测试 / 运行
 
 ```bash
 dotnet build                       # 0 警告 0 错误
-dotnet test                        # 104 项单元测试（Core 逻辑：排序/评分/方向矩阵/目录/设置/显示方向复合/下标步进）
+dotnet test                        # 111 项单元测试（Core 逻辑：排序/评分/方向矩阵/目录/设置/显示方向复合/下标步进）
 dotnet run --project src/PhotoLensWin.App -- [文件夹或图片路径...]
 ```
 
@@ -135,14 +135,14 @@ PHOTOLENS_SETTINGS_PATH=/tmp/pl-settings.json # 显式设置文件，隔离真�
 PhotoLensWin.sln
 ├── src/PhotoLensWin.Core      # 纯逻辑：自然排序、六种排序规则、目录收集、画质评分、EXIF 方向矩阵、视图变换数学、设置
 ├── src/PhotoLensWin.App       # Avalonia UI：主窗口、胶片栏、图像查看器、缩略图缓存、拖放
-└── tests/PhotoLensWin.Tests   # 104 项单元测试（xunit）
+└── tests/PhotoLensWin.Tests   # 111 项单元测试（xunit）
 ```
 
 ## 已验证与未验证
 
-已在本机（macOS + Avalonia 11.3.2）实测核验（单元测试 + 整窗快照）：
+已在本机（Windows + Avalonia 11.3.2）实测核验（单元测试 + 整窗快照）：
 
-- 自然排序 `a1 < a2 < a10`、六种排序规则与稳定兜底（104 项测试全部通过）
+- 自然排序 `a1 < a2 < a10`、六种排序规则与稳定兜底（111 项测试全部通过）
 - 画质评分公式与夜景曝光豁免、评分失败回退「不可用」
 - EXIF 方向 1–8 的四角映射与宽高互换（含方向 7 回归）
 - 文件与其父目录重复拖入的去重
@@ -166,7 +166,7 @@ PhotoLensWin.sln
 - GIF/WebP 只显示首帧（与 macOS 版一致）
 - 旋转仅显示期生效，不写回文件
 - 对比模式下滚轮缩放作用于主图（对比图固定适合窗口）
-- 胶片栏全量创建缩略图控件、未做虚拟化；超大目录（数千张）首次载入会较慢
+- 胶片栏未做控件虚拟化，但缩略图只加载可视区附近；超大目录（数千张）首次布局仍较慢
 - 缩略图缓存按 LRU 显式淘汰并释放；仍显示在界面上的位图通过 `IsProtected` 跳过，不会被释放
 
 ## 更新记录

@@ -4,11 +4,39 @@
         x:Class="PhotoLensWin.App.Views.MainWindow"
         Title="PhotoLens"
         Width="1280" Height="800" MinWidth="760" MinHeight="540"
-        Background="{DynamicResource AppBackground}">
+        Background="{DynamicResource AppBackground}"
+        SystemDecorations="BorderOnly">
 
   <Window.Styles>
+    <!-- 自绘标题栏右侧的窗口按钮：矢量图标（非 Unicode 文本字形）、悬停变色、关闭键悬停变红 -->
+    <Style Selector="Button.caption">
+      <Setter Property="Width" Value="46" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TitleBarForeground}" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.caption:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MenuHover}" />
+    </Style>
+    <Style Selector="Button.caption:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DividerBackground}" />
+    </Style>
+    <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#E81123" />
+    </Style>
+    <Style Selector="Button.caption.close:pointerover Path">
+      <Setter Property="Stroke" Value="#FFFFFF" />
+    </Style>
     <Style Selector="Button.tool">
-      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="MinHeight" Value="32" />
       <Setter Property="MinWidth" Value="0" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="FontSize" Value="12" />
@@ -37,8 +65,6 @@
       <Setter Property="Width" Value="44" />
       <Setter Property="Height" Value="44" />
       <Setter Property="CornerRadius" Value="22" />
-      <Setter Property="FontSize" Value="26" />
-      <Setter Property="FontWeight" Value="Bold" />
       <Setter Property="Foreground" Value="{DynamicResource ArrowForeground}" />
       <Setter Property="Background" Value="{DynamicResource ArrowBackground}" />
       <Setter Property="Opacity" Value="1" />
@@ -82,37 +108,38 @@
       <Setter Property="Foreground" Value="{DynamicResource BarForeground}" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
-    <!-- 提示 Toast 独立成一层浮层（不再复用底部提示位），颜色走主题 token：
-         浅色主题下原硬编码琥珀 #E8A33D 压在 #E8EAED 上只有 1.79:1 -->
+    <!-- 提示 Toast 独立浮层：放在主内容区底部（状态栏上方），不再与底部提示抢同一格 -->
     <Style Selector="Border.toastHost">
       <Setter Property="Background" Value="{DynamicResource MenuBackground}" />
       <Setter Property="BorderBrush" Value="{DynamicResource DividerBackground}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,8" />
       <Setter Property="MaxWidth" Value="560" />
       <Setter Property="HorizontalAlignment" Value="Center" />
-      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Bottom" />
+      <Setter Property="Margin" Value="0,0,0,16" />
+      <Setter Property="BoxShadow" Value="0 4 16 0 #40000000" />
       <Setter Property="IsHitTestVisible" Value="False" />
       <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="TextBlock.toastLabel">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
+      <Setter Property="Foreground" Value="{DynamicResource ToastForeground}" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <Style Selector="Border.infoPanel">
-      <!-- 对齐 mac：宽度随内容自适应，200–300 之间，不再固定 216 挤压画布 -->
-      <Setter Property="MinWidth" Value="200" />
-      <Setter Property="MaxWidth" Value="300" />
+      <!-- 停靠在最右列（不再浮在照片上）：宽度固定 240，窄窗口也不遮挡对比右图 -->
+      <Setter Property="Width" Value="240" />
       <Setter Property="Background" Value="{DynamicResource InfoPanelBackground}" />
       <!-- 加 1px 描边：面板底色与画布只差约 1.07:1，没有边界会"糊"在照片上 -->
       <Setter Property="BorderBrush" Value="{DynamicResource DividerBackground}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Margin" Value="0,16,16,0" />
+      <Setter Property="Margin" Value="6,8,8,8" />
       <Setter Property="Padding" Value="12,10" />
+      <Setter Property="BoxShadow" Value="0 4 16 0 #33000000" />
     </Style>
     <Style Selector="TextBlock.infoText">
       <Setter Property="FontSize" Value="12" />
@@ -125,20 +152,20 @@
       <Setter Property="Background" Value="{DynamicResource DividerBackground}" />
     </Style>
 
-    <!-- 胶片缩略图卡片：选中态/常态都走主题资源，亮色主题下不会留下深色底 -->
+    <!-- 胶片缩略图卡片：常态/选中都用 2px 描边（厚度不变，选中时不抖动） -->
     <Style Selector="Border.filmItem">
       <Setter Property="Background" Value="{DynamicResource CardBackground}" />
       <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="2" />
     </Style>
     <Style Selector="Border.filmItem.selected">
       <Setter Property="Background" Value="{DynamicResource CardSelectedBackground}" />
       <Setter Property="BorderBrush" Value="{DynamicResource CardSelectedBorder}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
-    <!-- 悬停反馈：只提亮描边、不动底色；与选中态描边同色，因此排序不影响选中外观 -->
+    <!-- 悬停反馈：中性提亮描边，与选中蓝环区分 -->
     <Style Selector="Border.filmItem:pointerover">
-      <Setter Property="BorderBrush" Value="{DynamicResource CardSelectedBorder}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardHoverBorder}" />
     </Style>
 
     <!-- 菜单显式样式：避免 FluentTheme 继承链断裂导致黑字黑底。
@@ -147,7 +174,8 @@
     <Style Selector="Menu > MenuItem">
       <Setter Property="Foreground" Value="{DynamicResource MenuForeground}" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="FontSize" Value="12" />
     </Style>
     <Style Selector="Menu > MenuItem:pointerover">
       <Setter Property="Background" Value="{DynamicResource MenuHover}" />
@@ -159,48 +187,87 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto">
-    <Menu Grid.Row="0" x:Name="TopMenu"
+  <Grid RowDefinitions="32,Auto,Auto,*,Auto">
+    <!-- 顶部自绘标题栏：图标 + 名称 + 版本号水平居中，右侧为窗口控制按钮 -->
+    <Grid Grid.Row="0" x:Name="TitleBar"
+          Background="{DynamicResource TitleBarBackground}"
+          PointerPressed="OnTitleBarPointerPressed">
+      <StackPanel Orientation="Horizontal"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+        <Image x:Name="TitleBarIcon" Width="18" Height="18" VerticalAlignment="Center" />
+        <TextBlock Text="PhotoLens" VerticalAlignment="Center"
+                   Foreground="{DynamicResource TitleBarForeground}"
+                   FontSize="13" FontWeight="SemiBold" />
+        <TextBlock x:Name="TitleBarVersion" VerticalAlignment="Center"
+                   Foreground="{DynamicResource TitleBarForeground}"
+                   Opacity="0.55" FontSize="12" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Classes="caption" x:Name="BtnMinimize" Click="OnMinimizeClick"
+                ToolTip.Tip="最小化" AutomationProperties.Name="最小化">
+          <Path Width="10" Height="10" Stroke="{DynamicResource TitleBarForeground}" StrokeThickness="1"
+                Data="M0,5 L10,5" />
+        </Button>
+        <Button Classes="caption" x:Name="BtnMaximize" Click="OnMaximizeClick"
+                ToolTip.Tip="最大化" AutomationProperties.Name="最大化">
+          <Path x:Name="MaximizeGlyph" Width="10" Height="10" Stroke="{DynamicResource TitleBarForeground}" StrokeThickness="1"
+                Data="M0,0 L10,0 L10,10 L0,10 Z" />
+        </Button>
+        <Button Classes="caption close" x:Name="BtnCloseWindow" Click="OnCloseClick"
+                ToolTip.Tip="关闭" AutomationProperties.Name="关闭">
+          <Path Width="10" Height="10" Stroke="{DynamicResource TitleBarForeground}" StrokeThickness="1"
+                Data="M0,0 L10,10 M10,0 L0,10" />
+        </Button>
+      </StackPanel>
+    </Grid>
+
+    <Menu Grid.Row="1" x:Name="TopMenu"
           Background="{DynamicResource MenuBackground}" Foreground="{DynamicResource MenuForeground}" Padding="8,0" />
 
-    <!-- 工具条：右侧固定缩放按钮，左侧按钮可横向滚动，窗口变窄或出现对比下拉框时不会被裁掉 -->
-    <DockPanel Grid.Row="1" Background="{DynamicResource ToolbarBackground}" Margin="8,4" LastChildFill="True">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
-        <Button Classes="tool" x:Name="BtnFit" Content="适合窗口" ToolTip.Tip="F 或 9" AutomationProperties.Name="适合窗口" />
-        <Button Classes="tool" x:Name="BtnActual" Content="实际大小" ToolTip.Tip="0 或双击" AutomationProperties.Name="实际大小" />
-      </StackPanel>
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                    ScrollViewer.AllowAutoHide="False">
-        <StackPanel Orientation="Horizontal" Spacing="8" x:Name="Toolbar">
-          <Button Classes="tool" x:Name="BtnOpenFolder" Content="打开文件夹" ToolTip.Tip="Ctrl+O 打开文件夹" AutomationProperties.Name="打开文件夹" />
-          <Button Classes="tool" x:Name="BtnOpenImages" Content="打开图片" ToolTip.Tip="Ctrl+Shift+O 打开多张图片" AutomationProperties.Name="打开图片" />
-          <Button Classes="tool" x:Name="BtnSort" Content="排序 ▾" ToolTip.Tip="切换排序方式" AutomationProperties.Name="切换排序方式" />
-          <Button Classes="tool" x:Name="BtnCompare" Content="对比" ToolTip.Tip="左右分栏对比两张图片" AutomationProperties.Name="对比模式" />
-          <ComboBox x:Name="ComparePicker" MinWidth="140" MaxWidth="200" IsVisible="False"
-                    FontSize="12" VerticalAlignment="Center" AutomationProperties.Name="选择对比图" />
-          <Button Classes="tool" x:Name="BtnInfo" Content="图片信息" ToolTip.Tip="I 显示/隐藏 EXIF 信息面板" AutomationProperties.Name="图片信息面板" />
-          <Button Classes="tool" x:Name="BtnList" Content="隐藏列表" ToolTip.Tip="L 显示/隐藏胶片栏" AutomationProperties.Name="显示或隐藏胶片栏" />
-          <Button Classes="tool" x:Name="BtnSlideshow" Content="幻灯片" ToolTip.Tip="开始/停止自动播放" AutomationProperties.Name="幻灯片" />
+    <!-- 工具条：左侧用 WrapPanel 自动换行（窄窗口不再截断，也不再出现常显横向滚动条），右侧固定缩放按钮 -->
+    <Border Grid.Row="2" Background="{DynamicResource ToolbarBackground}" Padding="8,4">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+          <Button Classes="tool" x:Name="BtnFit" Content="适合窗口" ToolTip.Tip="F 或 9" AutomationProperties.Name="适合窗口" />
+          <Button Classes="tool" x:Name="BtnActual" Content="实际大小" ToolTip.Tip="0 或双击" AutomationProperties.Name="实际大小" />
         </StackPanel>
-      </ScrollViewer>
-    </DockPanel>
+        <WrapPanel Orientation="Horizontal" x:Name="Toolbar">
+          <Button Classes="tool" x:Name="BtnOpenFolder" Content="打开文件夹" Margin="0,0,8,4" ToolTip.Tip="Ctrl+O 打开文件夹" AutomationProperties.Name="打开文件夹" />
+          <Button Classes="tool" x:Name="BtnOpenImages" Content="打开图片" Margin="0,0,8,4" ToolTip.Tip="Ctrl+Shift+O 打开多张图片" AutomationProperties.Name="打开图片" />
+          <Button Classes="tool" x:Name="BtnSort" Content="排序 ▾" Margin="0,0,8,4" ToolTip.Tip="切换排序方式" AutomationProperties.Name="切换排序方式" />
+          <Button Classes="tool" x:Name="BtnCompare" Content="对比" Margin="0,0,8,4" ToolTip.Tip="左右分栏对比两张图片" AutomationProperties.Name="对比模式" />
+          <ComboBox x:Name="ComparePicker" MinWidth="140" MaxWidth="200" IsVisible="False" Margin="0,0,8,4"
+                    FontSize="12" VerticalAlignment="Center" AutomationProperties.Name="选择对比图" />
+          <Button Classes="tool" x:Name="BtnInfo" Content="图片信息" Margin="0,0,8,4" ToolTip.Tip="I 显示/隐藏 EXIF 信息面板" AutomationProperties.Name="图片信息面板" />
+          <Button Classes="tool" x:Name="BtnList" Content="隐藏列表" Margin="0,0,8,4" ToolTip.Tip="L 显示/隐藏胶片栏" AutomationProperties.Name="显示或隐藏胶片栏" />
+          <Button Classes="tool" x:Name="BtnSlideshow" Content="幻灯片" Margin="0,0,8,4" ToolTip.Tip="开始/停止自动播放" AutomationProperties.Name="幻灯片" />
+        </WrapPanel>
+      </DockPanel>
+    </Border>
 
-    <Panel Grid.Row="2">
-      <Grid ColumnDefinitions="232,Auto,1*">
+    <Panel Grid.Row="3">
+      <Grid ColumnDefinitions="232,Auto,1*,Auto">
         <local:Filmstrip x:Name="Strip" MinWidth="120" MaxWidth="480"
-                         Grid.Column="0" VerticalAlignment="Stretch" />
+                         Grid.Column="0" VerticalAlignment="Stretch"
+                         Background="{DynamicResource FilmstripBackground}" />
         <GridSplitter Grid.Column="1" Width="5" Background="{DynamicResource DividerBackground}" HorizontalAlignment="Stretch" />
 
         <Grid Grid.Column="2" x:Name="MainSplit" ColumnDefinitions="1*,0,0">
           <!-- 主画布 -->
           <Panel Grid.Column="0">
             <local:ImageViewer x:Name="MainViewer" AutomationProperties.Name="主图" />
-            <Button Classes="glassArrow" x:Name="BtnPrev" Content="‹"
+            <Button Classes="glassArrow" x:Name="BtnPrev"
                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"
-                    AutomationProperties.Name="上一张" />
-            <Button Classes="glassArrow" x:Name="BtnNext" Content="›"
+                    AutomationProperties.Name="上一张">
+              <Path Width="16" Height="16" Stroke="{DynamicResource ArrowForeground}" StrokeThickness="2"
+                    StrokeLineCap="Round" StrokeJoin="Round" Data="M11,2 L4,8 L11,14" />
+            </Button>
+            <Button Classes="glassArrow" x:Name="BtnNext"
                     HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
-                    AutomationProperties.Name="下一张" />
+                    AutomationProperties.Name="下一张">
+              <Path Width="16" Height="16" Stroke="{DynamicResource ArrowForeground}" StrokeThickness="2"
+                    StrokeLineCap="Round" StrokeJoin="Round" Data="M5,2 L12,8 L5,14" />
+            </Button>
           </Panel>
 
           <!-- 对比区（进入对比模式时展开） -->
@@ -209,19 +276,19 @@
             <local:ImageViewer x:Name="CompareViewer" Margin="0,0,0,0" AutomationProperties.Name="对比图" />
           </Grid>
         </Grid>
-      </Grid>
 
-      <!-- 信息面板锚定整窗右上角（对齐 mac）：不参与左右分栏，对比模式下浮在右窗格上方 -->
-      <Border Classes="infoPanel" x:Name="InfoPanel" IsVisible="False" MaxHeight="300"
-              HorizontalAlignment="Right" VerticalAlignment="Top" AutomationProperties.Name="图片信息">
-        <ScrollViewer>
-          <TextBlock Classes="infoText" x:Name="InfoText" />
-        </ScrollViewer>
-      </Border>
+        <!-- 信息面板停靠在最右列：不覆盖照片，窄窗口也不遮挡对比右图 -->
+        <Border Grid.Column="3" Classes="infoPanel" x:Name="InfoPanel" IsVisible="False" MaxHeight="300"
+                VerticalAlignment="Top" AutomationProperties.Name="图片信息">
+          <ScrollViewer>
+            <SelectableTextBlock Classes="infoText" x:Name="InfoText" />
+          </ScrollViewer>
+        </Border>
+      </Grid>
     </Panel>
 
-    <Panel Grid.Row="3">
-      <Border Background="{DynamicResource StatusBackground}" MinHeight="34">
+    <Panel Grid.Row="4">
+      <Border Background="{DynamicResource StatusBackground}" MinHeight="32">
         <Grid ColumnDefinitions="1*,2*,Auto">
           <TextBlock Grid.Column="0" Classes="bar" x:Name="NameLabel" Margin="12,0"
                      HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"
@@ -231,15 +298,16 @@
                      AutomationProperties.LiveSetting="Polite" />
           <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
                       Margin="12,0" Spacing="16">
-            <TextBlock Classes="bar" x:Name="IndexLabel" />
-            <TextBlock Classes="bar" x:Name="ZoomLabel" />
+            <TextBlock Classes="bar" x:Name="IndexLabel" AutomationProperties.Name="图片序号" />
+            <TextBlock Classes="bar" x:Name="ZoomLabel" AutomationProperties.Name="缩放比例" />
           </StackPanel>
         </Grid>
       </Border>
-      <!-- Toast 独立浮层：底部快捷键提示保持常驻，提示文案不再被抢占 -->
-      <Border Classes="toastHost" x:Name="ToastHost">
-        <TextBlock Classes="toastLabel" x:Name="ToastLabel" />
-      </Border>
     </Panel>
+
+    <!-- Toast 独立浮层：置于主内容区底部，不压住状态栏的常驻提示 -->
+    <Border Grid.Row="3" Classes="toastHost" x:Name="ToastHost">
+      <TextBlock Classes="toastLabel" x:Name="ToastLabel" />
+    </Border>
   </Grid>
 </Window>
